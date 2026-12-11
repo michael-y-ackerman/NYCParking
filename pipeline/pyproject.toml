@@ -1,0 +1,34 @@
+[project]
+name = "nycparking"
+version = "0.1.0"
+description = "Offline data pipeline for the NYC Parking Ticket Risk Map"
+requires-python = ">=3.13"
+dependencies = [
+    "duckdb",
+    "pyarrow",
+    "requests",
+    "python-dotenv",
+]
+
+[project.optional-dependencies]
+dev = [
+    "ruff",
+    "pytest",
+]
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["nycparking*"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
