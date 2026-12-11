@@ -26,7 +26,7 @@ Several agents may work on this repo at the same time. Each takes one task from 
 - **Contracts are the boundaries between tracks:** `pipeline/nycparking/schema.py` (clean tickets, risk output) and `web/src/risk.ts`. Build against them. Never change a contract inside an ordinary task; propose the change in your report.
 - **Don't edit PROJECT.md or CLAUDE.md** in a task branch, since every agent would conflict there. Put findings, decisions needed, and the suggested roadmap update in your final report. Whoever merges updates PROJECT.md.
 - **Before finishing:** lint, format and tests pass for everything you touched. Commit on your branch with a clear message. Don't merge into `main` or push; the user merges.
-- **Final report:** the branch name, what was done, how it was verified, anything left over or blocked, and anything the user needs to decide.
+- **Final report:** the branch name, what was done, how it was verified, anything left over or blocked, and anything the user needs to decide. Propose any new tasks in the task board's format, with a priority (P1–P3) and a scope (MVP or Nice).
 - Data downloads are slow (about 4.5 minutes per UWS year without an app token). Reuse what's in `data/raw/` and don't re-download.
 
 ## Merging a task branch (main session, when the user says e.g. "merge task/d1")
@@ -35,9 +35,9 @@ Worktrees started with `claude --worktree <name>` live under `.claude/worktrees/
 
 1. Review `git log main..<branch>` and `git diff main...<branch>`. Check that it stayed in its task's folders, didn't change a contract silently, and didn't commit data or secrets.
 2. Merge into `main` with `git merge --no-ff <branch>`, then run lint, format check and tests for both `pipeline/` and `web/`. On conflicts, resolve them and explain the resolution to the user.
-3. Update PROJECT.md: mark the task done on the task board, move tasks whose dependencies are now met to **Ready**, and record any findings or decisions from the agent's report.
+3. Update PROJECT.md: mark the task done on the task board, move tasks whose dependencies are now met to **Ready**, add new tasks from the agent's report (with priority and scope), and record any findings or decisions.
 4. Clean up: `git worktree remove <path>` and `git branch -d <branch>`.
-5. Give the user a short summary and suggest the next tasks to start.
+5. Give the user a short summary and suggest the next tasks to start: Ready tasks, MVP before Nice, P1 first.
 
 ## Layout
 
