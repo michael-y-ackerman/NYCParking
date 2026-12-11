@@ -5,6 +5,7 @@ import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import { Protocol } from "pmtiles";
 import { addRiskLayer, setRiskHour } from "./layers/riskLayer";
 import "./style.css";
+import { addAbout } from "./ui/about";
 import { SearchControl } from "./ui/search";
 import { TimeControl } from "./ui/time";
 
@@ -70,3 +71,6 @@ map.on("load", () => {
 // Address search and "use my location" (top-left).
 // TODO(follow-up): task W3. Pass onPick to open the spot panel for the nearest block-face.
 map.addControl(new SearchControl({ bounds: NYC_BOUNDS }), "top-left");
+
+// About button (top-right) and a one-line disclaimer until the user closes it.
+addAbout(map);
