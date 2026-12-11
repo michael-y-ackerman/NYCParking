@@ -90,4 +90,5 @@ tools/pmtiles/pmtiles.exe extract https://build.protomaps.com/YYYYMMDD.pmtiles d
 - Docker is installed, for tippecanoe.
 - TypeScript is pinned to `~6.0` because typescript-eslint doesn't support TypeScript 7 yet. Unpin once it does.
 - MapLibre's worker must be set explicitly with `setWorkerUrl(... ?url import)` in `web/src/main.ts`. Vite's bundling breaks MapLibre's default worker lookup, which leaves a blank gray map.
+- Line endings are LF everywhere (`.gitattributes`, `.editorconfig`). Windows tools default to CRLF, so write files with LF: in Python use `write_bytes` or `open(..., newline="\n")`, not plain `write_text`. `npm run format` and `ruff format .` fix stray CRLF.
 - DuckDB is 2.x: relations no longer have `fetchone()`. Use `fetchall()` or `.limit(1).fetchall()`.
