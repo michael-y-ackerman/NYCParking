@@ -362,9 +362,9 @@ def _edges(seg: Segment) -> list[_Edge]:
 
 def build_blockfaces(segments: list[Segment]) -> list[Blockface]:
     """Chain center-line segments into block-faces (see module docstring)."""
-    # TODO(follow-up): where LION's center line forks (Broadway at W 72nd-74th and W 107th
-    # Sts), the fork node ends the chain, leaving a few short dead-end pieces (6 on the
-    # UWS). Check in G2 whether tickets land on them; if so, merge them into neighbors.
+    # Where LION's center line forks (Broadway at W 72nd-74th and W 107th Sts), the fork
+    # node ends the chain, leaving a few short pieces (6 on the UWS). G2 checked: the
+    # ~33 ft slivers get no tickets and the longer ones are real block pieces, so they stay.
     segments = sorted(segments, key=lambda s: s.segment_id)
     node_codes: dict[str, set[str]] = defaultdict(set)
     degree: dict[tuple[str, str], int] = defaultdict(int)
