@@ -1,5 +1,5 @@
 // Outline the selected block-face on the map, under the risk line itself.
-// Reuses the risk layer's source (and source layer, once W7 switches to PMTiles).
+// Reuses the risk layer's source and, for the PMTiles, its source layer.
 
 import type { LineLayerSpecification, Map as MapLibreMap } from "maplibre-gl";
 import { RISK_LAYER_ID } from "../../layers/riskLayer";

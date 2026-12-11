@@ -1,13 +1,21 @@
 import type { Map as MapLibreMap } from "maplibre-gl";
 import { describe, expect, it, vi } from "vitest";
-import { RISK_SAMPLE_URL } from "../risk";
+import { RISK_SAMPLE_URL, RISK_SOURCE_LAYER } from "../risk";
 import {
   addRiskLayer,
+  chooseRiskData,
   RISK_LAYER_ID,
   RISK_SOURCE_ID,
   riskColorExpression,
   setRiskHour,
+  type RiskData,
 } from "./riskLayer";
+
+const TILES: RiskData = {
+  kind: "tiles",
+  url: "http://localhost:5173/tiles/risk.pmtiles",
+};
+const SAMPLE: RiskData = { kind: "sample", url: RISK_SAMPLE_URL };
 
 function fakeMap(layers: { id: string; type: string }[]) {
   return {
@@ -34,29 +42,56 @@ describe("riskColorExpression", () => {
   });
 });
 
+describe("chooseRiskData", () => {
+  it("uses the real tiles by default", () => {
+    expect(chooseRiskData("", TILES.url)).toEqual(TILES);
+    expect(chooseRiskData("?risk=tiles&x=1", TILES.url)).toEqual(TILES);
+  });
+
+  it("uses the fake sample with ?risk=sample", () => {
+    expect(chooseRiskData("?x=1&risk=sample", TILES.url)).toEqual(SAMPLE);
+  });
+});
+
 describe("addRiskLayer", () => {
-  it("adds the sample source and puts the layer under the first label layer", () => {
+  it("adds the PMTiles source and puts the layer under the first label layer", () => {
     const map = fakeMap([
       { id: "water", type: "fill" },
       { id: "roads", type: "line" },
       { id: "road-labels", type: "symbol" },
       { id: "places", type: "symbol" },
     ]);
-    addRiskLayer(map as unknown as MapLibreMap, 5);
+    addRiskLayer(map as unknown as MapLibreMap, 5, TILES);
+
+    expect(map.addSource).toHaveBeenCalledWith(
+      RISK_SOURCE_ID,
+      expect.objectContaining({
+        type: "vector",
+        url: `pmtiles://${TILES.url}`,
+        promoteId: "id",
+      }),
+    );
+    const [layer, beforeId] = map.addLayer.mock.calls[0];
+    expect(layer.id).toBe(RISK_LAYER_ID);
+    expect(layer.source).toBe(RISK_SOURCE_ID);
+    expect(layer["source-layer"]).toBe(RISK_SOURCE_LAYER);
+    expect(beforeId).toBe("road-labels");
+  });
+
+  it("adds the GeoJSON sample without a source layer", () => {
+    const map = fakeMap([]);
+    addRiskLayer(map as unknown as MapLibreMap, 5, SAMPLE);
 
     expect(map.addSource).toHaveBeenCalledWith(RISK_SOURCE_ID, {
       type: "geojson",
       data: RISK_SAMPLE_URL,
     });
-    const [layer, beforeId] = map.addLayer.mock.calls[0];
-    expect(layer.id).toBe(RISK_LAYER_ID);
-    expect(layer.source).toBe(RISK_SOURCE_ID);
-    expect(beforeId).toBe("road-labels");
+    expect(map.addLayer.mock.calls[0][0]).not.toHaveProperty("source-layer");
   });
 
   it("adds the layer on top when the style has no labels", () => {
     const map = fakeMap([{ id: "water", type: "fill" }]);
-    addRiskLayer(map as unknown as MapLibreMap, 0);
+    addRiskLayer(map as unknown as MapLibreMap, 0, TILES);
     expect(map.addLayer.mock.calls[0][1]).toBeUndefined();
   });
 });

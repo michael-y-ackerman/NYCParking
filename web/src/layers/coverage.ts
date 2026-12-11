@@ -3,8 +3,8 @@
 //
 // The area is a bounding box: the smallest west/south/east/north rectangle around every
 // block-face. It's cheap and works for both kinds of source:
-//  - GeoJSON (the fake sample, today): computed from the features.
-//  - Vector tiles (the production PMTiles, after W7): the `bounds` the tiles declare.
+//  - Vector tiles (the real PMTiles, the default): the `bounds` the tiles declare.
+//  - GeoJSON (the fake sample, with ?risk=sample): computed from the features.
 // A box is rough. Around the Upper West Side it also takes in slivers of Central Park,
 // the Hudson and a few blocks just outside the pilot. Spots there count as "inside".
 // TODO(follow-up): if that misleads users, ship an exact coverage outline with the tiles

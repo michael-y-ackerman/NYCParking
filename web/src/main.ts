@@ -3,7 +3,7 @@ import { addProtocol, Map as MapLibreMap, setWorkerUrl } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import { Protocol } from "pmtiles";
-import { addRiskLayer, setRiskHour } from "./layers/riskLayer";
+import { addRiskLayer, chooseRiskData, setRiskHour } from "./layers/riskLayer";
 import "./style.css";
 import { addAbout } from "./ui/about";
 import { SpotPanel } from "./ui/panel";
@@ -22,9 +22,20 @@ const NYC_BOUNDS: [[number, number], [number, number]] = [
 
 // In dev, Vite serves this from data/tiles. In production, set VITE_BASEMAP_URL to the R2 file.
 const basemapUrl = new URL(
-  import.meta.env.VITE_BASEMAP_URL ?? "/tiles/nyc-basemap.pmtiles",
+  import.meta.env.VITE_BASEMAP_URL || "/tiles/nyc-basemap.pmtiles",
   window.location.href,
 ).href;
+
+// Risk map tiles: from data/tiles in dev, R2 in production (set VITE_RISK_TILES_URL;
+// `||` so an empty value counts as unset).
+// Add ?risk=sample to the page URL to show the fake sample instead (UI work, tests).
+const riskData = chooseRiskData(
+  window.location.search,
+  new URL(
+    import.meta.env.VITE_RISK_TILES_URL || "/tiles/risk.pmtiles",
+    window.location.href,
+  ).href,
+);
 
 // Free font and icon files published by Protomaps. Self-host these before launch.
 const ASSETS = "https://protomaps.github.io/basemaps-assets";
@@ -64,7 +75,7 @@ map.addControl(time, "bottom-left");
 
 // Risk colors for the chosen start hour (NYC time); recolor when the choice changes.
 map.on("load", () => {
-  addRiskLayer(map, time.getSelection().startHour);
+  addRiskLayer(map, time.getSelection().startHour, riskData);
   time.onChange((selection) => setRiskHour(map, selection.startHour));
 });
 
