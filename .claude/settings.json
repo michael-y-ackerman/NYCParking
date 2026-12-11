@@ -1,0 +1,44 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(npm run *)",
+      "Bash(npm test*)",
+      "Bash(npm install)",
+      "Bash(npm ci)",
+      "Bash(npx vite*)",
+      "Bash(npx vitest*)",
+      "Bash(npx prettier*)",
+      "Bash(npx eslint*)",
+      "Bash(npx tsc*)",
+      "Bash(python -m venv .venv)",
+      "Bash(.venv/Scripts/python -m pip install*)",
+      "Bash(.venv/Scripts/python -m nycparking*)",
+      "Bash(.venv/Scripts/ruff *)",
+      "Bash(.venv/Scripts/pytest*)",
+      "Bash(git status*)",
+      "Bash(git diff*)",
+      "Bash(git log*)",
+      "Bash(git show*)",
+      "Bash(git add *)",
+      "Bash(git commit *)",
+      "Bash(git branch*)",
+      "Bash(git switch *)",
+      "Bash(git checkout -b *)",
+      "Bash(git worktree add *)",
+      "Bash(git worktree list*)",
+      "Bash(git rev-parse *)",
+      "Bash(git check-ignore *)"
+    ],
+    "deny": [
+      "Bash(git push*)",
+      "Bash(git reset --hard*)",
+      "Bash(git clean*)",
+      "Bash(rm -rf*)",
+      "Read(.env)",
+      "Edit(.env)"
+    ]
+  },
+  "worktree": {
+    "baseRef": "head"
+  }
+}

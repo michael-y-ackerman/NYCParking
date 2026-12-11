@@ -16,11 +16,26 @@ The project's vision, decisions, stack and roadmap live in PROJECT.md, imported 
 - Secrets go in `.env` (gitignored). `.env.example` lists the variable names.
 - After finishing each task, give a short plain-English summary: what you did, what you changed, and anything I need to check or decide.
 
+## Working as one of several parallel agents
+
+Several agents may work on this repo at the same time. Each takes one task from the **Task board** in PROJECT.md.
+
+- **Work in your own git worktree on your own branch** (`task/<task-id>`, e.g. `task/D1`), never directly in the main checkout. Agent isolation and `claude --worktree` branch from the local `main` (see `.claude/settings.json`).
+- **Set up the worktree first.** `.venv` and `node_modules` aren't shared: run the Python and/or web setup commands below for the parts you touch. `data/` and `.env` are shared automatically. `config.DATA_DIR` and `web/vite.config.ts` resolve them from the main checkout.
+- **Stay inside your task's folders.** If you need a change elsewhere (another track's module, a shared file, a new dependency), stop and report it rather than making it.
+- **Contracts are the boundaries between tracks:** `pipeline/nycparking/schema.py` (clean tickets, risk output) and `web/src/risk.ts`. Build against them. Never change a contract inside an ordinary task; propose the change in your report.
+- **Don't edit PROJECT.md or CLAUDE.md** in a task branch, since every agent would conflict there. Put findings, decisions needed, and the suggested roadmap update in your final report. Whoever merges updates PROJECT.md.
+- **Before finishing:** lint, format and tests pass for everything you touched. Commit on your branch with a clear message. Don't merge into `main` or push; the user merges.
+- **Final report:** the branch name, what was done, how it was verified, anything left over or blocked, and anything the user needs to decide.
+- Data downloads are slow (about 4.5 minutes per UWS year without an app token). Reuse what's in `data/raw/` and don't re-download.
+
 ## Layout
 
 - `pipeline/`: Python package `nycparking`, the offline data processing. Its virtual environment is at `pipeline/.venv`.
-- `web/`: Vite + TypeScript + MapLibre app, deployed to Cloudflare Pages.
-- `data/`: downloaded and generated data (gitignored, never committed). `data/tiles/*.pmtiles` are map files; the Vite dev server serves them at `/tiles/*` (plugin in `web/vite.config.ts`). In production, `VITE_BASEMAP_URL` will point at R2.
+  - `config.py`: paths, dataset IDs per fiscal year, pilot precincts. `schema.py`: data contracts.
+  - `fetch.py`: download tickets to `data/raw/fy=YYYY/tickets.parquet` (raw text columns, vehicle columns dropped). `profile.py`: summary stats. `sample_risk.py`: generates the fake risk sample.
+- `web/`: Vite + TypeScript + MapLibre app, deployed to Cloudflare Pages. `src/risk.ts` holds the risk contract types and the stay-risk calculation. `public/sample/risk-sample.geojson` is FAKE risk data in the contract's format, for building the UI before the real model exists.
+- `data/`: downloaded and generated data (gitignored, never committed). Read Parquet under `data/raw/fy=*` with `hive_partitioning=false`, or DuckDB adds an `fy` column from the folder name. `data/tiles/*.pmtiles` are map files; the Vite dev server serves them at `/tiles/*` (plugin in `web/vite.config.ts`). In production, `VITE_BASEMAP_URL` will point at R2.
 - `tools/`: downloaded command-line tools (gitignored), e.g. `tools/pmtiles/pmtiles.exe` from the go-pmtiles GitHub releases.
 
 ## Commands
@@ -33,6 +48,9 @@ python -m venv .venv
 .venv/Scripts/ruff format .
 .venv/Scripts/pytest                      # all tests
 .venv/Scripts/pytest tests/test_x.py::name # one test
+.venv/Scripts/python -m nycparking.fetch 2026 2016   # download UWS tickets for those fiscal years
+.venv/Scripts/python -m nycparking.profile           # summarize what's downloaded
+.venv/Scripts/python -m nycparking.sample_risk       # regenerate the fake risk sample
 ```
 
 Web (run from `web/`):

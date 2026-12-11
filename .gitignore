@@ -24,3 +24,7 @@ web/dist/
 
 # Downloaded command-line tools (e.g. pmtiles.exe)
 tools/
+
+# Claude Code: per-machine settings and agent worktrees
+.claude/settings.local.json
+.claude/worktrees/
