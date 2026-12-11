@@ -53,12 +53,12 @@ HOURS_PER_WEEK = 168
 RISK_PROPERTIES: dict[str, str] = {
     "id": "string: stable block-face ID",
     "street": "string: street name for display, e.g. 'Amsterdam Ave'",
-    "from_street": "string: cross street at one end",
-    "to_street": "string: cross street at the other end",
+    "from_street": "string or null (dead end): cross street at one end",
+    "to_street": "string or null (dead end): cross street at the other end",
     "side": "string: 'E', 'W', 'N' or 'S' side of the street",
     "conf": "integer: overall confidence, 0 = low, 1 = medium, 2 = high",
     # Plus h0 ... h167 (one property per hour of the week):
-    "h{n}": "number 0-1: probability an agent comes by this block-face during hour n",
+    "h{n}": "number 0-1: probability of at least one ticket-writing agent visit during hour n",
 }
 
 # The chance of a ticket over a stay of several hours is computed in the browser:

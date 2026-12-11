@@ -16,10 +16,12 @@ export type Confidence = 0 | 1 | 2;
 export interface BlockFaceProps {
   id: string;
   street: string;
-  from_street: string;
-  to_street: string;
+  /** Null (or absent in map tiles) at a dead end. */
+  from_street: string | null;
+  to_street: string | null;
   side: "N" | "S" | "E" | "W";
   conf: Confidence;
+  /** Chance of at least one ticket-writing agent visit in hour n (agents who write nothing are invisible). */
   [hourly: `h${number}`]: number;
 }
 
