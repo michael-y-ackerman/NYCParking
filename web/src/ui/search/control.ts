@@ -261,6 +261,8 @@ export class SearchControl implements IControl {
     }
   }
 
+  // TODO(follow-up): task W6. Search covers all of NYC (decided 2026-12-11). When the picked
+  // spot has no risk data (outside the pilot area), show "No data here yet".
   private goTo(place: PickedPlace): void {
     const map = this.map;
     if (!map) return;
