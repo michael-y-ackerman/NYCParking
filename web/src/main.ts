@@ -58,9 +58,9 @@ const map = new MapLibreMap({
   },
 });
 
-// "Now" or a later day and hour, plus how long you're staying (bottom-left).
+// "Now" or a later day and hour, plus how long you're staying. Added to the map below,
+// under the search box.
 const time = new TimeControl();
-map.addControl(time, "bottom-left");
 
 // Risk colors for the chosen start hour (NYC time); recolor when the choice changes.
 map.on("load", () => {
@@ -79,14 +79,19 @@ const spotPanel = new SpotPanel(map, {
 time.onChange((sel) => spotPanel.update(startOf(sel), sel.stayHours));
 
 // Address search and "use my location" (top-left). Picking a place opens the spot panel
-// for the nearest block-face.
+// for the nearest block-face, preferring the curb on the searched address's own street.
 map.addControl(
   new SearchControl({
     bounds: NYC_BOUNDS,
-    onPick: (place) => void spotPanel.openNearest(place.lng, place.lat),
+    onPick: (place) =>
+      void spotPanel.openNearest(place.lng, place.lat, place.street),
   }),
   "top-left",
 );
+
+// The time bar sits right under the search box (W14). At the top, the spot panel never
+// covers it: on phones the panel is a bottom sheet, on wider screens a card on the right.
+map.addControl(time, "top-left");
 
 // About button (top-right) and a one-line disclaimer until the user closes it.
 addAbout(map);

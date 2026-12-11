@@ -6,7 +6,8 @@
 
 import { defineConfig, devices } from "@playwright/test";
 
-const PORT = 5199;
+// Set E2E_PORT to run beside another worktree's smoke test (each needs its own port).
+const PORT = Number(process.env.E2E_PORT ?? 5199);
 
 export default defineConfig({
   testDir: "e2e",
