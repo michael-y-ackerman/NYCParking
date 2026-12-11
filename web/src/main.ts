@@ -6,8 +6,9 @@ import { Protocol } from "pmtiles";
 import { addRiskLayer, setRiskHour } from "./layers/riskLayer";
 import "./style.css";
 import { addAbout } from "./ui/about";
+import { SpotPanel } from "./ui/panel";
 import { SearchControl } from "./ui/search";
-import { TimeControl } from "./ui/time";
+import { TimeControl, type TimeSelection } from "./ui/time";
 
 // Upper West Side, our pilot area.
 const UWS_CENTER: [number, number] = [-73.9754, 40.787];
@@ -58,7 +59,6 @@ const map = new MapLibreMap({
 });
 
 // "Now" or a later day and hour, plus how long you're staying (bottom-left).
-// TODO(follow-up): task W3. The spot panel reads time.getSelection() and time.onChange().
 const time = new TimeControl();
 map.addControl(time, "bottom-left");
 
@@ -68,9 +68,25 @@ map.on("load", () => {
   time.onChange((selection) => setRiskHour(map, selection.startHour));
 });
 
-// Address search and "use my location" (top-left).
-// TODO(follow-up): task W3. Pass onPick to open the spot panel for the nearest block-face.
-map.addControl(new SearchControl({ bounds: NYC_BOUNDS }), "top-left");
+// Tap a block-face to see the ticket risk for the chosen stay there.
+const startOf = (sel: TimeSelection) =>
+  sel.mode === "now" ? "now" : sel.startHour;
+const initial = time.getSelection();
+const spotPanel = new SpotPanel(map, {
+  start: startOf(initial),
+  durationHours: initial.stayHours,
+});
+time.onChange((sel) => spotPanel.update(startOf(sel), sel.stayHours));
+
+// Address search and "use my location" (top-left). Picking a place opens the spot panel
+// for the nearest block-face.
+map.addControl(
+  new SearchControl({
+    bounds: NYC_BOUNDS,
+    onPick: (place) => void spotPanel.openNearest(place.lng, place.lat),
+  }),
+  "top-left",
+);
 
 // About button (top-right) and a one-line disclaimer until the user closes it.
 addAbout(map);
