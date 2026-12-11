@@ -4,8 +4,6 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 The project's vision, decisions, stack and roadmap live in PROJECT.md, imported here:
 
-@PROJECT.md
-
 ## How to work with the user
 
 - Plan before coding, then build in small steps the user can see and review.
