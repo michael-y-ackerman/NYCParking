@@ -1,3 +1,5 @@
 dist/
 package-lock.json
 public/sample/
+e2e/test-results/
+e2e/screenshots/
