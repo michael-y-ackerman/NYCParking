@@ -1,0 +1,121 @@
+/* About button, first-use notice and About dialog. Mobile-first. */
+
+.about-button {
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 25%);
+  font: inherit;
+  font-size: 14px;
+  color: #1f5fbf;
+  cursor: pointer;
+}
+
+.about-button:focus-visible,
+.about-notice button:focus-visible,
+.about-close:focus-visible {
+  outline: 2px solid #1f5fbf;
+  outline-offset: 2px;
+}
+
+/* Bottom-left; leaves room on the right for MapLibre's attribution button. */
+.maplibregl-ctrl.about-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(520px, calc(100vw - 64px));
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgb(255 255 255 / 95%);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 25%);
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+.about-notice-more {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: #1f5fbf;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.about-notice-ok {
+  flex: none;
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 6px;
+  background: #1f5fbf;
+  font: inherit;
+  color: #fff;
+  cursor: pointer;
+}
+
+.about-dialog {
+  width: min(560px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  box-shadow: 0 4px 24px rgb(0 0 0 / 30%);
+  color: inherit;
+}
+
+.about-dialog::backdrop {
+  background: rgb(0 0 0 / 40%);
+}
+
+.about-body {
+  padding: 16px 20px 20px;
+  font-size: 15px;
+  line-height: 1.45;
+}
+
+.about-title {
+  margin: 0 0 4px;
+  font-size: 20px;
+}
+
+.about-body h3 {
+  margin: 16px 0 4px;
+  font-size: 16px;
+}
+
+.about-body p {
+  margin: 0 0 8px;
+}
+
+.about-body a {
+  color: #1f5fbf;
+}
+
+.about-credits {
+  margin: 0 0 8px;
+  padding-left: 20px;
+}
+
+.about-credits li {
+  margin-bottom: 4px;
+}
+
+.about-small {
+  font-size: 13px;
+  color: #555;
+}
+
+.about-close {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  margin-top: 16px;
+  border: 0;
+  border-radius: 8px;
+  background: #1f5fbf;
+  font: inherit;
+  color: #fff;
+  cursor: pointer;
+}

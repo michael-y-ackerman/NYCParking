@@ -6,6 +6,7 @@ import { Protocol } from "pmtiles";
 import { addRiskLayer } from "./layers/riskLayer";
 import { hourOfWeek } from "./risk";
 import "./style.css";
+import { addAbout } from "./ui/about";
 import { SearchControl } from "./ui/search";
 
 // Upper West Side, our pilot area.
@@ -62,3 +63,6 @@ map.on("load", () => addRiskLayer(map, hourOfWeek(new Date())));
 // Address search and "use my location" (top-left).
 // TODO(follow-up): task W3. Pass onPick to open the spot panel for the nearest block-face.
 map.addControl(new SearchControl({ bounds: NYC_BOUNDS }), "top-left");
+
+// About button (top-right) and a one-line disclaimer until the user closes it.
+addAbout(map);
