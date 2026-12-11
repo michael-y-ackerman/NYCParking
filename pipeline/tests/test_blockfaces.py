@@ -1,0 +1,188 @@
+import math
+import struct
+
+import pytest
+
+from nycparking import blockfaces as bf
+from nycparking.blockfaces import Segment
+
+
+def _linestring_wkb(pts):
+    return struct.pack("<BII", 1, 2, len(pts)) + b"".join(struct.pack("<dd", *p) for p in pts)
+
+
+def _circular_wkb(pts):
+    return struct.pack("<BII", 1, 8, len(pts)) + b"".join(struct.pack("<dd", *p) for p in pts)
+
+
+# --- geometry ---------------------------------------------------------------
+
+
+def test_wkb_linestring():
+    assert bf.wkb_to_points(_linestring_wkb([(0, 0), (10, 0), (10, 5)])) == [
+        (0, 0),
+        (10, 0),
+        (10, 5),
+    ]
+
+
+@pytest.mark.parametrize("mid", [(0.0, 100.0), (0.0, -100.0)])
+def test_wkb_multicurve_with_arc(mid):
+    # MultiCurve > CompoundCurve > [CircularString half circle, LineString]
+    arc = _circular_wkb([(100.0, 0.0), mid, (-100.0, 0.0)])
+    line = _linestring_wkb([(-100.0, 0.0), (-100.0, -50.0)])
+    compound = struct.pack("<BII", 1, 9, 2) + arc + line
+    multi = struct.pack("<BII", 1, 11, 1) + compound
+    pts = bf.wkb_to_points(multi)
+    assert pts[0] == (100.0, 0.0) and pts[-1] == (-100.0, -50.0)
+    arc_pts = pts[:-1]
+    assert len(arc_pts) > 10
+    assert all(abs(math.hypot(x, y) - 100) < 1e-6 for x, y in arc_pts)
+    # The arc goes through the middle point's side of the circle.
+    assert all(y * mid[1] >= -1e-6 for _, y in arc_pts)
+
+
+def test_wkb_rejects_points():
+    with pytest.raises(ValueError):
+        bf.wkb_to_points(struct.pack("<BIdd", 1, 1, 0, 0))
+
+
+def test_offset_moves_line_to_the_right():
+    assert bf.offset_polyline([(0, 0), (10, 0)], 2) == [(0, -2), (10, -2)]
+    # Right-angle corner: the miter point keeps both sides 2 away.
+    out = bf.offset_polyline([(0, 0), (10, 0), (10, -10)], 2)
+    assert out[1] == pytest.approx((8, -2))
+
+
+def test_trim():
+    assert bf.trim_polyline([(0, 0), (10, 0), (20, 0)], 5, 12) == [(5, 0), (8, 0)]
+    short = [(0, 0), (1, 0)]
+    assert bf.trim_polyline(short, 5, 5) == short
+
+
+@pytest.mark.parametrize(
+    "pts, side",
+    [
+        ([(0, 0), (0, 10)], "E"),  # heading north, curb on the right = east side
+        ([(0, 10), (0, 0)], "W"),
+        ([(0, 0), (10, 0)], "S"),
+        ([(10, 0), (0, 0)], "N"),
+        # Manhattan avenue, about 29 degrees east of north: still the east side.
+        ([(0, 0), (math.sin(math.radians(29)), math.cos(math.radians(29)))], "E"),
+    ],
+)
+def test_compass_side(pts, side):
+    assert bf.compass_side(pts) == side
+
+
+# --- names ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "lion, shown",
+    [
+        ("WEST   86 STREET", "W 86th St"),
+        ("WEST 101 STREET", "W 101st St"),
+        ("WEST 112 STREET", "W 112th St"),
+        ("WEST 63 STREET", "W 63rd St"),
+        ("AMSTERDAM AVENUE", "Amsterdam Ave"),
+        ("WEST END AVENUE", "West End Ave"),
+        ("CENTRAL PARK WEST", "Central Park West"),
+        ("BROADWAY", "Broadway"),
+        ("RIVERSIDE DRIVE", "Riverside Dr"),
+        ("DUKE ELLINGTON BOULEVARD", "Duke Ellington Blvd"),
+        ("ST NICHOLAS AVENUE", "St Nicholas Ave"),
+    ],
+)
+def test_display_name(lion, shown):
+    assert bf.display_name(lion) == shown
+
+
+# --- chaining ---------------------------------------------------------------
+#
+#   An avenue (code 111710) running north along x=0 from 1st St (y=0) to 2nd St
+#   (y=200), split mid-block at y=100 (node M). Two segments are digitized in
+#   opposite directions. Streets cross at y=0 and y=200.
+#
+#        W2 ---- B ---- E2      2nd St  (code 100002)
+#                |
+#                M              mid-block node (not an intersection)
+#                |
+#        W1 ---- A ---- E1      1st St  (code 100001)
+
+
+def _grid():
+    return [
+        # Avenue: A -> M (digitized northbound), then B -> M (southbound).
+        Segment("0000001", "AMSTERDAM AVENUE", "111710", "A", "M", [(0, 0), (0, 100)],
+                left_lo=101, left_hi=111, right_lo=100, right_hi=110, width_ft=60),
+        Segment("0000002", "AMSTERDAM AVENUE", "111710", "B", "M", [(0, 200), (0, 100)],
+                left_lo=112, left_hi=120, right_lo=113, right_hi=121, width_ft=60),
+        Segment("0000003", "WEST    1 STREET", "100001", "W1", "A", [(-100, 0), (0, 0)]),
+        Segment("0000004", "WEST    1 STREET", "100001", "A", "E1", [(0, 0), (100, 0)]),
+        Segment("0000005", "WEST    2 STREET", "100002", "W2", "B", [(-100, 200), (0, 200)]),
+        Segment("0000006", "WEST    2 STREET", "100002", "B", "E2", [(0, 200), (100, 200)]),
+    ]  # fmt: skip
+
+
+def test_avenue_block_is_merged_through_midblock_node():
+    faces = [f for f in bf.build_blockfaces(_grid()) if f.street_code == 11710]
+    assert len(faces) == 2  # one per side, not one per segment
+    by_side = {f.side: f for f in faces}
+    assert set(by_side) == {"E", "W"}
+
+    east = by_side["E"]  # curb on the right = walking north
+    assert east.street == "Amsterdam Ave"
+    assert east.segment_ids == ["0000001", "0000002"]
+    assert east.from_street == "W 1st St" and east.from_street_codes == [1]
+    assert east.to_street == "W 2nd St" and east.to_street_codes == [2]
+    # Seg 1's right side (even 100-110) + seg 2's left side, walked backwards (112-120).
+    assert (east.low_house, east.high_house) == (100, 120)
+    assert east.length_ft == pytest.approx(200)
+    assert east.centerline == [(0, 0), (0, 100), (0, 200)]
+    # Curb line: shifted 30 ft east (half the street width), trimmed 30 ft at each end.
+    assert east.curb == [pytest.approx((30, 30)), (30, 100), pytest.approx((30, 170))]
+
+    west = by_side["W"]
+    assert west.from_street == "W 2nd St" and west.to_street == "W 1st St"
+    assert (west.low_house, west.high_house) == (101, 121)
+
+
+def test_every_segment_side_used_exactly_once():
+    faces = bf.build_blockfaces(_grid())
+    sides = [(sid, f.blockface_id) for f in faces for sid in f.segment_ids]
+    assert len(sides) == 2 * len(_grid())
+    assert len({f.blockface_id for f in faces}) == len(faces)
+    # Cross streets: 4 half-blocks of street, each with two sides; avenue merged: 2.
+    assert len(faces) == 4 * 2 + 2
+
+
+def test_cross_streets_have_the_avenue():
+    faces = bf.build_blockfaces(_grid())
+    first_st = [f for f in faces if f.street_code == 1]
+    assert {f.street for f in first_st} == {"W 1st St"}
+    for f in first_st:
+        # Ends at the avenue on one side and a dead end (no cross street) on the other.
+        assert sorted([f.from_street_codes, f.to_street_codes]) == [[], [11710]]
+
+
+def test_unparkable_segments_make_no_blockfaces_but_still_split():
+    segs = _grid()
+    # A highway ramp meeting the avenue at the mid-block node M.
+    segs.append(Segment("0000007", "RAMP", "199999", "M", "R1", [(0, 100), (50, 120)],
+                        parkable=False))  # fmt: skip
+    faces = bf.build_blockfaces(segs)
+    assert not [f for f in faces if f.street_code == 99999]
+    assert len([f for f in faces if f.street_code == 11710]) == 4  # split at M
+
+
+def test_loop_without_intersections():
+    # A circular drive: two segments forming a closed loop, nothing else.
+    segs = [
+        Segment("0000010", "CIRCLE DRIVE", "155555", "P", "Q", [(0, 0), (10, 10), (20, 0)]),
+        Segment("0000011", "CIRCLE DRIVE", "155555", "Q", "P", [(20, 0), (10, -10), (0, 0)]),
+    ]
+    faces = bf.build_blockfaces(segs)
+    assert len(faces) == 2
+    assert all(len(f.segment_ids) == 2 for f in faces)
+    assert faces[0].street == "Circle Dr"
