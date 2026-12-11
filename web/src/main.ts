@@ -6,6 +6,7 @@ import { Protocol } from "pmtiles";
 import { addRiskLayer } from "./layers/riskLayer";
 import { hourOfWeek } from "./risk";
 import "./style.css";
+import { SearchControl } from "./ui/search";
 
 // Upper West Side, our pilot area.
 const UWS_CENTER: [number, number] = [-73.9754, 40.787];
@@ -57,3 +58,7 @@ const map = new MapLibreMap({
 
 // Risk colors for the current NYC hour. The time controls (W2) will call setRiskHour.
 map.on("load", () => addRiskLayer(map, hourOfWeek(new Date())));
+
+// Address search and "use my location" (top-left).
+// TODO(follow-up): task W3. Pass onPick to open the spot panel for the nearest block-face.
+map.addControl(new SearchControl({ bounds: NYC_BOUNDS }), "top-left");
