@@ -112,3 +112,19 @@ MATCH_COLUMNS: dict[str, str] = {
     # NULL if unmatched.
     "match_method": "VARCHAR",
 }
+
+# ---------------------------------------------------------------------------
+# 5. Block-only tickets: data/processed/matches/fy=YYYY/block_only.parquet
+#    Written by `python -m nycparking.match` (M4). Read by the risk model, which picks
+#    the curb. Tickets left unmatched in contract 4 (blockface_id NULL) that name a
+#    block but not its side, e.g. Riverside Dr street cleaning "VE 80' N/O WEST 101".
+#    One row per ticket and candidate curb: the block's two block-faces, or four where
+#    two parallel roadways (a drive and its service road) both fit.
+# ---------------------------------------------------------------------------
+BLOCK_ONLY_FILE = "block_only.parquet"
+BLOCK_ONLY_COLUMNS: dict[str, str] = {
+    # name: DuckDB type
+    "summons_number": "VARCHAR",
+    "fiscal_year": "SMALLINT",
+    "blockface_id": "VARCHAR",  # a candidate curb: BLOCKFACE_COLUMNS.blockface_id
+}

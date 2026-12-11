@@ -7,7 +7,8 @@ Usage (from pipeline/):
 Reads data/processed/tickets/fy=YYYY/tickets.parquet and
 data/processed/blockfaces/blockfaces.parquet. Writes
 data/processed/matches/fy=YYYY/matches.parquet (columns: schema.MATCH_COLUMNS), one row
-per ticket, matched or not.
+per ticket, matched or not, and block_only.parquet next to it (schema.BLOCK_ONLY_COLUMNS):
+unmatched tickets that name a block but not a side, with their candidate curbs.
 
 Tickets locate themselves in three ways, tried in this order:
 1. house: a house number on a street (DOF street code). The block-face on that street
@@ -126,7 +127,7 @@ def prepare_tickets(con: duckdb.DuckDBPyConnection, source: str) -> None:
         create or replace table t as
         select
             summons_number, fiscal_year, street_name, street_code1, street_code2,
-            street_code3, coalesce(front_or_opposite, 'F') as fo,
+            street_code3, coalesce(front_or_opposite, 'F') as fo, intersecting_street,
             try_cast(regexp_extract(house_number, '^[0-9]+') as integer) as house,
             -- Intersection tickets: side of the street, and where from the cross street.
             case when house_number in ('N', 'S', 'E', 'W') then house_number end as i_side,
@@ -201,9 +202,7 @@ def match(con: duckdb.DuckDBPyConnection) -> None:
     # 2. Street + both cross-street codes; side from the house number's odd/even.
     #    Each block has two block-faces. Without a usable house number, or when neither
     #    side's numbers say which, the side is unknown and the ticket stays unmatched.
-    # TODO(follow-up): about 3,000 tickets a year (mostly Riverside Dr street cleaning)
-    # have no house number or codes, only free text like "VE 100' N/O WEST 89". They
-    # give the block but not the side. Decide in M1 whether block-level tickets count.
+    #    Those, and free-text tickets like "VE 100' N/O WEST 89", go to block_only().
     con.sql(
         """
         create or replace table m_cross as
@@ -338,8 +337,150 @@ def match(con: duckdb.DuckDBPyConnection) -> None:
     )
 
 
+def block_only(con: duckdb.DuckDBPyConnection) -> None:
+    """Table `m_block`: tickets `match` left unmatched that name a block but not a side.
+
+    One row per ticket and candidate block-face: the two curbs of the block (four where
+    two parallel roadways qualify). The risk model decides which curb, or leaves the
+    ticket out. Run after `match`. Two kinds:
+    - cross streets: street + both cross-street codes, but no usable house number;
+    - free text: no house number or codes, only intersecting_street like
+      "VE 80' N/O WEST 101" (the tail of "RIVERSIDE DRIVE 80' N/O WEST 101 STREET"):
+      the block of the street_name's street that starts at W 101st St and runs north.
+      Mostly Sanitation's Riverside Dr street-cleaning tickets. Found from the block
+      ends like `intersection` tickets, or else on the map like `intersection_nearby`.
+    """
+    con.sql(
+        """
+        create or replace table blk_todo as
+        select t.* from t join m using (summons_number) where m.blockface_id is null;
+
+        create or replace table blk_codes as
+        select todo.summons_number, bf.blockface_id
+        from blk_todo todo join bf
+            on bf.street_code = todo.street_code1
+            and ((list_contains(bf.from_street_codes, todo.street_code2)
+                  and list_contains(bf.to_street_codes, todo.street_code3))
+              or (list_contains(bf.from_street_codes, todo.street_code3)
+                  and list_contains(bf.to_street_codes, todo.street_code2)))
+        where todo.fo <> 'I';
+
+        -- "... 80' N/O WEST 101 S": direction N, cross street key 'W101'. The text is a
+        -- 20-character window, so a number at its very end may be cut ("WEST 10[5]").
+        create or replace table blk_text as
+        with parsed as (
+            select summons_number, street_code1,
+                regexp_extract(intersecting_street, '([NSEW])/O ', 1) as dir,
+                norm_name(regexp_replace(regexp_replace(
+                    regexp_extract(intersecting_street, '[NSEW]/O (.*)$', 1),
+                    '^WEST ([0-9])', 'W \\1'), '^EAST ([0-9])', 'E \\1')) as raw_key
+            from blk_todo
+            where street_code1 is not null and house is null and fo <> 'I'
+                and summons_number not in (select summons_number from blk_codes)
+                and regexp_matches(intersecting_street, '[NSEW]/O ')
+                and not (length(intersecting_street) >= 20
+                         and regexp_matches(intersecting_street, '[0-9]$'))
+        ),
+        keyed as (
+            -- Numbered streets: keep the number only ('W101' from 'W101STREET', 'W101S').
+            select *, coalesce(nullif(regexp_extract(raw_key,
+                       '^([WE][0-9]+)(S|ST|STR|STRE|STREE|STREET)?$', 1), ''),
+                   raw_key) as cross_key
+            from parsed
+        )
+        select distinct k.summons_number, k.street_code1, k.dir, s.street_code as code
+        from keyed k join street_names s
+            on starts_with(s.key, k.cross_key)
+            or (length(s.key) >= 6 and starts_with(k.cross_key, s.key))
+        where length(k.raw_key) >= 3 and s.street_code <> k.street_code1;
+
+        -- Block ends at the cross street, running the ticket's way from it.
+        create or replace table blk_ends as
+        with ends as (
+            select blockface_id, street_code, unnest(from_street_codes) as code,
+                heading as away
+            from bf
+            union all
+            select blockface_id, street_code, unnest(to_street_codes), heading + 180
+            from bf
+        )
+        select distinct c.summons_number, e.blockface_id
+        from blk_text c join ends e
+            on e.street_code = c.street_code1 and e.code = c.code
+            and angle_diff(e.away, letter_deg(c.dir)) < 90;
+        """
+    )
+    # Free-text tickets the ends didn't place: the nearest block on the map (see
+    # intersection_nearby), then both its curbs.
+    away = _bearing_sql("near_end", "far_end")
+    con.sql(
+        f"""
+        create or replace table blk_near as
+        with todo as (
+            select * from blk_text
+            where summons_number not in (select summons_number from blk_ends)
+        ),
+        cross_geom as (
+            select street_code, st_union_agg(geometry) as geom from bf group by 1
+        ),
+        cand as (
+            select todo.summons_number, todo.dir, b.blockface_id, b.opposite_id,
+                st_distance(b.geometry, c.geom) as d_line,
+                st_distance(st_startpoint(b.geometry), c.geom) as d_start,
+                st_distance(st_endpoint(b.geometry), c.geom) as d_end,
+                st_startpoint(b.geometry) as s, st_endpoint(b.geometry) as e
+            from todo
+            join bf b on b.street_code = todo.street_code1
+            join cross_geom c on c.street_code = todo.code
+        ),
+        ends as (
+            select summons_number, dir, blockface_id, opposite_id, d_line,
+                least(d_start, d_end) as d,
+                case when d_start <= d_end then s else e end as near_end,
+                case when d_start <= d_end then e else s end as far_end
+            from cand
+        ),
+        best as (
+            select summons_number, blockface_id, opposite_id
+            from ends
+            where d_line * {FT_PER_DEGREE_LAT} <= {NEARBY_FT}
+                and (d * {FT_PER_DEGREE_LAT} > {NEARBY_FT}
+                     or angle_diff({away}, letter_deg(dir)) < 90)
+            qualify row_number() over (
+                partition by summons_number order by d_line, d, blockface_id
+            ) = 1
+        )
+        select summons_number, blockface_id from best
+        union all
+        select summons_number, opposite_id from best where opposite_id is not null
+        """
+    )
+    # Keep tickets with at most two blocks (four curbs): where Riverside Dr has a
+    # service road, "N/O WEST 104" can mean the drive or the service road.
+    con.sql(
+        """
+        create or replace table m_block as
+        with cand as (
+            select * from blk_codes
+            union select * from blk_ends
+            union select * from blk_near
+        )
+        select summons_number, blockface_id
+        from cand
+        where summons_number in (
+            select c.summons_number
+            from cand c join bf using (blockface_id)
+            group by c.summons_number
+            having count(distinct blockface_id) <= 4
+                and count(distinct list_sort(bf.segment_ids)) <= 2
+        )
+        """
+    )
+
+
 def match_year(fy: int, con: duckdb.DuckDBPyConnection | None = None) -> dict[str, int]:
-    """Match one fiscal year. Returns ticket counts per match_method ('none' = unmatched)."""
+    """Match one fiscal year. Returns ticket counts per match_method ('none' = unmatched),
+    plus 'block_only': how many of the unmatched name a block but not a side."""
     con = con or _connect()
     tickets = TICKETS_DIR / f"fy={fy}" / "tickets.parquet"
     prepare_blockfaces(con, f"read_parquet('{BLOCKFACES_FILE.as_posix()}')")
@@ -352,9 +493,21 @@ def match_year(fy: int, con: duckdb.DuckDBPyConnection | None = None) -> dict[st
         f"copy (select {cols} from m order by summons_number) "
         f"to '{out.as_posix()}' (format parquet, compression zstd)"
     )
-    return dict(
+    block_only(con)
+    cols = ", ".join(f"{c}::{t} as {c}" for c, t in schema.BLOCK_ONLY_COLUMNS.items())
+    con.sql(
+        f"copy (select {cols} from m_block join t using (summons_number) "
+        f"order by summons_number, blockface_id) "
+        f"to '{(out.parent / schema.BLOCK_ONLY_FILE).as_posix()}' "
+        "(format parquet, compression zstd)"
+    )
+    counts = dict(
         con.sql("select coalesce(match_method, 'none'), count(*) from m group by 1").fetchall()
     )
+    counts["block_only"] = con.sql("select count(distinct summons_number) from m_block").fetchall()[
+        0
+    ][0]
+    return counts
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -366,12 +519,14 @@ def main(argv: list[str] | None = None) -> None:
     )
     for fy in years:
         counts = match_year(fy)
+        block = counts.pop("block_only")
         total = sum(counts.values())
         matched = total - counts.get("none", 0)
         print(f"FY{fy}: {matched:,} of {total:,} tickets matched ({matched / total:.1%})")
         for method in (*METHODS, "none"):
             n = counts.get(method, 0)
             print(f"  {method:<14} {n:>9,}  {n / total:6.1%}")
+        print(f"  of the unmatched, {block:,} name a block but not a side (block_only.parquet)")
 
 
 if __name__ == "__main__":
