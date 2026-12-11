@@ -60,3 +60,33 @@ RISK_PROPERTIES: dict[str, str] = {
 # The chance of a ticket over a stay of several hours is computed in the browser:
 #   P(stay) = 1 - product over the hours of (1 - h_n)
 # with partial hours weighted by the fraction of the hour stayed.
+
+# ---------------------------------------------------------------------------
+# 3. Block-faces: data/processed/blockfaces/blockfaces.parquet
+#    Written by `python -m nycparking.blockfaces` from NYC's LION street map.
+#    Read by ticket matching (G2) and the risk model (M1).
+#    One row per curb side of one block, intersection to intersection.
+#    Street codes are DOF codes, the same ones tickets carry in street_code1/2/3.
+# ---------------------------------------------------------------------------
+BLOCKFACE_COLUMNS: dict[str, str] = {
+    # name: DuckDB type
+    # LION segment ID + side ('L'/'R') of the block-face's first segment, e.g. '0294259R'.
+    # Stable between runs on one LION release. TODO(follow-up): a new LION release can
+    # renumber segments; check how many IDs change before switching releases.
+    "blockface_id": "VARCHAR",
+    "boro": "SMALLINT",  # 1 Manhattan, 2 Bronx, 3 Brooklyn, 4 Queens, 5 Staten Island
+    "street_code": "INTEGER",  # 5-digit DOF street code (= ticket street_code1)
+    "street": "VARCHAR",  # display name, e.g. 'Amsterdam Ave', 'W 86th St'
+    "side": "VARCHAR",  # 'N', 'E', 'S' or 'W' side of the street
+    "from_street": "VARCHAR",  # cross street at the start (curb on the right)
+    "to_street": "VARCHAR",  # cross street at the end
+    "from_street_codes": "INTEGER[]",  # DOF codes of every other street at the start node
+    "to_street_codes": "INTEGER[]",  # ... and at the end node (= ticket street_code2/3)
+    "low_house": "INTEGER",  # lowest house number on this side (NULL if none)
+    "high_house": "INTEGER",  # highest house number on this side
+    "parking_lanes": "SMALLINT",  # LION Number_Park_Lanes for the street (NULL if blank)
+    "precinct": "SMALLINT",  # NYPD precinct containing the curb line's midpoint
+    "length_ft": "DOUBLE",  # length of the street's center line along the block
+    "segment_ids": "VARCHAR[]",  # LION SegmentIDs, in order
+    "geometry": "GEOMETRY",  # LineString along the curb, WGS84 (lon/lat)
+}
