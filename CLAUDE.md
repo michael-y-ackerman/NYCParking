@@ -79,7 +79,9 @@ npm run dev      # local dev server
 npm run build    # type-check + production build to web/dist
 npm run lint
 npm run format
-npm test         # Vitest
+npm test         # Vitest (unit tests in src/)
+npm run e2e      # Playwright smoke test, headless Chrome, desktop + phone (~45 s; starts its own server on port 5199)
+npm run e2e:screenshots  # save app screenshots to web/e2e/screenshots/
 ```
 
 NYC basemap (run from the repo root). Rebuild it when you want fresher OpenStreetMap data. Daily builds are listed at https://build-metadata.protomaps.dev/builds.json; use a build whose version matches the `@protomaps/basemaps` major (v4 tiles):
