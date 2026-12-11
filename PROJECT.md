@@ -44,6 +44,17 @@ Rerun with `python -m nycparking.profile`. All dataset IDs are in `pipeline/nycp
 - **Mostly traffic agents.** Agency `T` (Traffic Enforcement) writes about 90–95% of UWS tickets.
 - **Vehicle columns are dropped at download** (plate, make, color, etc.). Plate *type* (passenger vs commercial) and registration state are kept, because commercial vehicles face different rules.
 
+### Street map and block-faces (LION 26d, Nov 2026)
+
+Rebuild with `python -m nycparking.blockfaces` (about 10 seconds). Sources: NYC Planning's LION (release set by `LION_RELEASE` in `blockfaces.py`) and NYPD precinct boundaries (NYC Open Data `y76i-bdw7`), both downloaded once into `data/raw/`.
+
+- **Ticket street codes are in LION.** LION's `StreetCode` is the borough digit plus the 5-digit DOF code on tickets (`113610` = ticket `13610`, Broadway). This links tickets to streets without Geosupport.
+- **Tickets line up well.** Against the UWS block-faces: FY2026, 99.0% of tickets have a known street code, 94.7% match a block-face on street + both cross-street codes, and 97.7% have a house number inside a block-face's range on their street (FY2016: 97.5%, 92.6%, 95.2%).
+- **LION's own block-face IDs aren't usable.** They are tax-block faces, not intersection to intersection (the park side of Central Park West is one "block-face" from 59th to 110th), and many are blank. We chain same-street segments between real intersections instead.
+- **About 4% of LION segments are curves** that DuckDB can't read. `blockfaces.py` decodes them itself.
+- **Roadway type matters.** Paths, step streets and driveways are dropped. Highways, ramps and Central Park drives split blocks but get no block-faces (no curb parking).
+- **UWS result:** 1,103 block-faces on 65 streets. 110 have no house numbers (mostly park sides), so matching there relies on cross streets.
+
 ## Decisions
 
 | Decision | Why |
@@ -55,6 +66,7 @@ Rerun with `python -m nycparking.profile`. All dataset IDs are in `pipeline/nycp
 | **MapLibre GL JS** with an **NYC-only OpenStreetMap map** (Protomaps extract) | MapLibre is the drawing engine; OpenStreetMap supplies very detailed NYC streets and buildings. Not static images, because they can't recolor per hour or let users tap a block. Not Google or Mapbox, because they charge per view. |
 | **Plain TypeScript**, no UI framework yet | The app is a map plus a small panel. Add React or Svelte only if the interface grows. |
 | **Pilot: Upper West Side** = NYPD precincts 20 and 24 | Small enough to iterate fast, and it's easy to filter by precinct when downloading. |
+| **Block-face = one curb side between two intersections**, built from LION center lines. ID = LION segment ID + side of its first segment | The unit drivers think in. LION's own block-face IDs span whole tax blocks (see the data notes). |
 | **Drop license plate and vehicle fields** at download | Not needed, and keeping them is a privacy liability. |
 
 ## Stack
@@ -63,7 +75,7 @@ Rerun with `python -m nycparking.profile`. All dataset IDs are in `pipeline/nycp
 
 | Area | Tools |
 |---|---|
-| Data processing (runs offline) | Python 3.13, DuckDB, Parquet, NYC Open Data API, Geosupport, LION, tippecanoe (via Docker) |
+| Data processing (runs offline) | Python 3.13, DuckDB (+ spatial extension), Parquet, NYC Open Data API, LION, NYPD precinct boundaries, tippecanoe (via Docker). Geosupport only as a fallback if G2 needs it |
 | Web app | TypeScript, Vite, MapLibre GL JS, Protomaps NYC basemap (PMTiles), plain CSS, uPlot or SVG for the risk chart, NYC GeoSearch for address search, browser geolocation |
 | Hosting | Cloudflare Pages, Cloudflare R2, private GitHub repo |
 | Code quality | Ruff (Python), ESLint + Prettier (TypeScript), pytest, Vitest |
@@ -104,14 +116,14 @@ Each task is sized for one agent. **Ready** tasks can run at the same time. They
 2. Tell it: *"Do task D1 from the task board."* It already knows the rules from CLAUDE.md.
 3. When it finishes, it reports a branch name. In a main session (plain `claude` in the project folder), say *"merge task/d1"*. Merge one at a time. The main session reviews, merges, updates this board, and suggests what's next.
 
-**Suggested first wave:** D1, G1, W1, W4. All four are independent.
+**Suggested first wave:** D1, G1, W1, W4. All four are independent. D1 and G1 are done.
 
 | ID | Task | Status | Depends on | Touches |
 |---|---|---|---|---|
 | D1 | **Clean tickets:** turn raw downloads into the clean-ticket format in `schema.py` (merge renamed columns, parse times like `0914A`, drop bad dates, normalize county and street names). Test on FY2016 and FY2026. | **Done** (run `python -m nycparking.clean`; drops about 1.9% of rows, nearly all outside the fiscal year) | – | `pipeline/nycparking/clean.py`, tests |
 | D2 | **Download all UWS years** FY2014–FY2027 with `fetch.py` (about an hour without an app token). | Ready (faster after you add the app token) | – | `data/raw/` only |
-| G1 | **Block-faces from LION:** download NYC's LION street map, build UWS block-face lines (ID, street, cross streets, side, address ranges, street codes). Uses the DuckDB spatial extension. | Ready | – | `pipeline/nycparking/blockfaces.py`, tests |
-| G2 | **Match tickets to block-faces:** first by DOF street codes + house-number ranges (LION has both, so the pilot may not need Geosupport), with Geosupport as a fallback. About 15% of tickets have `front_or_opposite = 'I'`: no house number, only N/S/E/W and an offset from a cross street in `intersecting_street` ("20ft E/of Broadway"). Place these separately. Report the match rate. | Waiting (D1 done; needs G1) | D1, G1 | `pipeline/nycparking/match.py`, tests |
+| G1 | **Block-faces from LION:** download NYC's LION street map, build UWS block-face lines (ID, street, cross streets, side, address ranges, street codes). Uses the DuckDB spatial extension. | **Done** (contract 3 in `schema.py`) | – | `pipeline/nycparking/blockfaces.py`, tests |
+| G2 | **Match tickets to block-faces:** by DOF street codes + house-number ranges (LION has both; G1 measured ~95% on codes alone, so Geosupport is likely unnecessary, fallback only). About 15% of tickets have `front_or_opposite = 'I'`: no house number, only N/S/E/W and an offset from a cross street in `intersecting_street` ("20ft E/of Broadway"). Place these separately. Also check the short dead-end block-faces at Broadway forks (see Open issues). Report the match rate. | **Ready** | D1 ✓, G1 ✓ | `pipeline/nycparking/match.py`, tests |
 | M1 | **Risk model v0:** group tickets into agent visits, estimate hourly visit chance per block-face (recent data weighted more, thin data pulled toward street/area averages), set confidence. Output in the risk contract format. | Waiting | G2 | `pipeline/nycparking/model.py`, tests |
 | M2 | **Risk map tiles:** convert risk output to PMTiles with tippecanoe in Docker (source layer `blockfaces`). Can be built now against the fake sample. | Ready | – | `pipeline/nycparking/tiles.py` |
 | W1 | **Risk layer:** draw block-faces on the map colored by risk for the selected hour, from the fake sample. | Ready | – | `web/src/layers/`, small wiring in `main.ts` |
@@ -129,6 +141,8 @@ Each task is sized for one agent. **Ready** tasks can run at the same time. They
 Deferred questions and checks to come back to. Each one says why it matters and what would settle it.
 
 - [ ] **Tickets dated just before their fiscal year (revisit after the MVP is running).** Each yearly dataset holds about 6,000 UWS tickets (about 2%) dated in the last week of June *before* the year starts. They look real: probably tickets written in late June but sorted into the next year's file. Their dates and times are accurate either way. `clean.py` drops them, as the clean-ticket contract says. If they *don't* also appear in the previous year's file, we're losing about 2% of real tickets, all from late June. Impact on the model is small. *To settle:* once D2 has downloaded all years, check whether those summons numbers appear in the previous year's file. If not, keep them under their real date and remove duplicates across years by summons number (a contract change). Decided 2026-12-11: drop for now.
+- [ ] **Short dead-end block-faces where LION's center line forks** (Broadway at W 72nd–74th and W 107th Sts, 6 pieces, plus one 19 ft "Bike Path" at W 79th St). G2: check whether tickets land on them; if so, merge them into their neighbors. (`TODO(follow-up)` in `blockfaces.py`.)
+- [ ] **Block-face IDs may change with a new LION release** (they're built from LION segment IDs). Before switching `LION_RELEASE`, compare old and new IDs. (`TODO(follow-up)` in `schema.py`.)
 
 **Map look (after the risk layer exists / post-MVP)**
 - [ ] Customize the basemap style: likely a muted theme (grayscale or soft light) with fewer place icons, so the risk colors stand out. Colors, labels, icons and fonts are all adjustable, and Maputnik is a visual editor for this.
