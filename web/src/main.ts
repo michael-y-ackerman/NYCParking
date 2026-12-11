@@ -8,10 +8,11 @@ import "./style.css";
 // Upper West Side, our pilot area.
 const UWS_CENTER: [number, number] = [-73.9754, 40.787];
 
-// The five boroughs plus a little margin; users can't pan away from NYC.
+// The five boroughs' outer edges; users can't pan or zoom out past these.
+// Parts of New Jersey still show across the Hudson. Hiding them needs a mask (post-MVP).
 const NYC_BOUNDS: [[number, number], [number, number]] = [
-  [-74.35, 40.42],
-  [-73.6, 40.97],
+  [-74.2591, 40.4774],
+  [-73.7004, 40.9176],
 ];
 
 // In dev, Vite serves this from data/tiles. In production, set VITE_BASEMAP_URL to the R2 file.
@@ -34,7 +35,7 @@ new MapLibreMap({
   container: "map",
   center: UWS_CENTER,
   zoom: 14.5,
-  minZoom: 10,
+  minZoom: 11,
   maxBounds: NYC_BOUNDS,
   style: {
     version: 8,
