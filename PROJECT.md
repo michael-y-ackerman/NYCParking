@@ -67,6 +67,8 @@ Rebuild with `python -m nycparking.blockfaces` (about 10 seconds). Sources: NYC 
 | **Plain TypeScript**, no UI framework yet | The app is a map plus a small panel. Add React or Svelte only if the interface grows. |
 | **Pilot: Upper West Side** = NYPD precincts 20 and 24 | Small enough to iterate fast, and it's easy to filter by precinct when downloading. |
 | **Block-face = one curb side between two intersections**, built from LION center lines. ID = LION segment ID + side of its first segment | The unit drivers think in. LION's own block-face IDs span whole tax blocks (see the data notes). |
+| **Address search covers all of NYC**, via NYC GeoSearch, with no backup geocoder | Users can look anywhere; places without data get a "No data here yet" message (W8). If GeoSearch is down, search shows an error and "use my location" still works. |
+| **Playwright** allowed as a web dev dependency for browser smoke tests (W10) | Unit tests can't catch a blank map or a broken search box. |
 | **Drop license plate and vehicle fields** at download | Not needed, and keeping them is a privacy liability. |
 
 ## Stack
@@ -78,7 +80,7 @@ Rebuild with `python -m nycparking.blockfaces` (about 10 seconds). Sources: NYC 
 | Data processing (runs offline) | Python 3.13, DuckDB (+ spatial extension), Parquet, NYC Open Data API, LION, NYPD precinct boundaries, tippecanoe (via Docker). Geosupport only as a fallback if G2 needs it |
 | Web app | TypeScript, Vite, MapLibre GL JS, Protomaps NYC basemap (PMTiles), plain CSS, uPlot or SVG for the risk chart, NYC GeoSearch for address search, browser geolocation |
 | Hosting | Cloudflare Pages, Cloudflare R2, private GitHub repo |
-| Code quality | Ruff (Python), ESLint + Prettier (TypeScript), pytest, Vitest |
+| Code quality | Ruff (Python), ESLint + Prettier (TypeScript), pytest, Vitest, Playwright (browser smoke test, W10) |
 | Launch must-haves | Estimate disclaimer, OpenStreetMap + NYC Open Data credits, short privacy note |
 
 **Later (nice to have):** custom domain, scheduled data refresh (GitHub Actions), DOT sign rules ("legal here until 11am"), Cloudflare Web Analytics, Sentry error tracking, React or Svelte, installable phone app (PWA), Cloudflare Workers and D1 (only if we need server logic or user accounts), notifications, citywide coverage, SEO, accessibility audit, translations.
@@ -119,7 +121,7 @@ Each task is sized for one agent. **Ready** tasks can run at the same time. They
 2. Tell it: *"Do task D1 from the task board."* It already knows the rules from CLAUDE.md.
 3. When it finishes, it reports a branch name. In a main session (plain `claude` in the project folder), say *"merge task/d1"*. Merge one at a time. The main session reviews, merges, updates this board, and suggests what's next.
 
-**Suggested first wave:** D1, G1, W1, W4. All four are independent; D1, G1 and W1 are done. After that, start Ready tasks by priority, P1 first.
+**Suggested first wave:** D1, G1, W1, W4. All four are done. After that, start Ready tasks by priority, P1 first.
 
 | ID | Task | Priority | Scope | Status | Depends on | Touches |
 |---|---|---|---|---|---|---|
@@ -131,14 +133,17 @@ Each task is sized for one agent. **Ready** tasks can run at the same time. They
 | M2 | **Risk map tiles:** convert risk output to PMTiles with tippecanoe in Docker (source layer `blockfaces`). Can be built now against the fake sample. | P1 | MVP | Ready | – | `pipeline/nycparking/tiles.py` |
 | W1 | **Risk layer:** draw block-faces on the map colored by risk for the selected hour, from the fake sample. | P1 | MVP | **Done** (`web/src/layers/riskLayer.ts`; `setRiskHour()` recolors it) | – | `web/src/layers/`, small wiring in `main.ts` |
 | W2 | **Time controls:** "right now" vs. a chosen day and time, plus how long you're staying. | P1 | MVP | Ready | – | `web/src/ui/time/`, small wiring in `main.ts` |
-| W3 | **Spot panel:** tap a block-face to see % chance + confidence, and a chart of how it changes over the next hours. Listen for clicks on the layer `RISK_LAYER_ID` from `web/src/layers/riskLayer.ts`. | P1 | MVP | Ready | – | `web/src/ui/panel/` |
-| W4 | **Search and location:** address search box (NYC GeoSearch) and "use my location". | P2 | MVP | Ready | – | `web/src/ui/search/` |
-| W5 | **Trust text:** disclaimer, data and map credits, short privacy note. | P2 | MVP | Ready | – | `web/src/ui/about/` |
+| W3 | **Spot panel:** tap a block-face to see % chance + confidence, and a chart of how it changes over the next hours. Listen for clicks on the layer `RISK_LAYER_ID` from `web/src/layers/riskLayer.ts`. Also open the panel for the nearest block-face when a search result or location is picked: pass `onPick` to `SearchControl` (TODO in `web/src/main.ts`). | P1 | MVP | Ready | – | `web/src/ui/panel/` |
+| W4 | **Search and location:** address search box (NYC GeoSearch) and "use my location". | P2 | MVP | **Done** (`web/src/ui/search/`; searches all of NYC) | – | `web/src/ui/search/` |
+| W5 | **Trust text:** disclaimer, data and map credits, short privacy note. The privacy note must say that typed searches go to NYC GeoSearch and the user's location never leaves the browser. | P2 | MVP | Ready | – | `web/src/ui/about/` |
 | X1 | **Deploy:** Cloudflare Pages for the site, R2 for map files. | P1 | MVP | Blocked: needs your Cloudflare account | GitHub | config only |
 | X2 | **Data in the cloud:** store raw and processed Parquet in R2 (DuckDB reads it from there directly) and run the pipeline on a schedule in GitHub Actions, so no data has to live on a PC. Citywide, all years is roughly 3 GB. | P3 | Nice | Blocked: needs GitHub + Cloudflare | X1 | `pipeline/` config, `.github/workflows/` |
 | W6 | **Risk legend:** a small key explaining the risk colors (use `RISK_COLOR_STOPS` from `web/src/layers/riskLayer.ts`) and that fainter lines mean less confidence. Without it the colors mean nothing to a user. | P2 | MVP | Ready | W1 ✓ | `web/src/ui/legend/`, small wiring in `main.ts` |
 | W7 | **Real risk tiles on the map:** switch the risk layer from the fake GeoJSON sample to the PMTiles from M2 (vector source, source layer `blockfaces`; dev serves `data/tiles` at `/tiles/*`, production uses R2). A few lines in `addRiskLayer`. The fake sample's lines sit slightly off the real streets; the real LION block-faces (G1) fix that, so check alignment here. | P1 | MVP | Waiting | W1 ✓, M1, M2 | `web/src/layers/` |
 | X3 | **Line endings:** add a `.gitattributes` with `* text=auto eol=lf` and renormalize. On Windows, Git checks files out with CRLF while Prettier wants LF, so `npm run format:check` fails on untouched files (e.g. `vite.config.ts`) for every agent. Small enough for the main session to do directly. | P1 | MVP | Ready | – | `.gitattributes` |
+| W8 | **"No data here yet":** when a searched or located spot is outside the area with risk data, say so plainly instead of showing an empty map. | P2 | MVP | Ready | W1 ✓, W4 ✓ | `web/src/ui/search/`, `web/src/layers/` |
+| W9 | **First-load speed:** measure first load on a phone connection and split the >500 KB main bundle (mostly MapLibre) if it's slow. Also switch `__dirname` to `import.meta.dirname` in `web/vite.config.ts` to clear a Vite warning. | P2 | MVP | Ready | – | `web/vite.config.ts`, `web/src/main.ts` |
+| W10 | **Browser smoke test:** Playwright test in `web/e2e/`, headless installed Chrome (channel `chrome`): search an address, check for a pin and no console errors. Also capture the run recipe as a project skill. | P2 | Nice | Waiting | W1 ✓, W3 | `web/e2e/`, `web/package.json` |
 
 **Things only you can do:** `gh auth login` (GitHub), NYC Open Data app token in `.env` (speeds up D2), Cloudflare account (X1). Install Geosupport only if G2 reports a low match rate.
 
