@@ -47,7 +47,7 @@ Worktrees started with `claude --worktree <name>` live under `.claude/worktrees/
 - `pipeline/`: Python package `nycparking`, the offline data processing. Its virtual environment is at `pipeline/.venv`.
   - `config.py`: paths, dataset IDs per fiscal year, pilot precincts. `schema.py`: data contracts.
   - `blockfaces.py`: downloads LION and precinct boundaries, builds block-faces to `data/processed/blockfaces/`.
-  - `fetch.py`: download tickets to `data/raw/fy=YYYY/tickets.parquet` (raw text columns, vehicle columns dropped). `clean.py`: raw → `data/processed/tickets/fy=YYYY/tickets.parquet` in the clean-ticket contract format. `profile.py`: summary stats. `sample_risk.py`: generates the fake risk sample.
+  - `fetch.py`: download tickets to `data/raw/fy=YYYY/tickets.parquet` (raw text columns, vehicle columns dropped). `clean.py`: raw → `data/processed/tickets/fy=YYYY/tickets.parquet` in the clean-ticket contract format. `profile.py`: summary stats. `sample_risk.py`: generates the fake risk sample. `model.py`: risk model, clean tickets + matches → `data/processed/risk/risk.geojson` in the risk contract format.
 - `web/`: Vite + TypeScript + MapLibre app, deployed to Cloudflare Pages. `src/risk.ts` holds the risk contract types and the stay-risk calculation. `public/sample/risk-sample.geojson` is FAKE risk data in the contract's format, on the real UWS block-faces (rerun `sample_risk` after rebuilding block-faces), for building the UI before the real model exists.
 - `data/`: downloaded and generated data (gitignored, never committed). Read Parquet under `data/raw/fy=*` with `hive_partitioning=false`, or DuckDB adds an `fy` column from the folder name. `data/tiles/*.pmtiles` are map files; the Vite dev server serves them at `/tiles/*` (plugin in `web/vite.config.ts`). In production, `VITE_BASEMAP_URL` will point at R2.
 - `tools/`: downloaded command-line tools (gitignored), e.g. `tools/pmtiles/pmtiles.exe` from the go-pmtiles GitHub releases.
@@ -67,6 +67,8 @@ python -m venv .venv
 .venv/Scripts/python -m nycparking.profile           # summarize what's downloaded
 .venv/Scripts/python -m nycparking.sample_risk       # regenerate the fake risk sample
 .venv/Scripts/python -m nycparking.blockfaces        # build UWS block-faces from LION (~10 s)
+.venv/Scripts/python -m nycparking.match             # match cleaned tickets to block-faces (~2 s)
+.venv/Scripts/python -m nycparking.model             # risk model → data/processed/risk/risk.geojson (<1 s)
 ```
 
 Web (run from `web/`). The user starts and stops the dev server themselves; don't leave one running in the background.
