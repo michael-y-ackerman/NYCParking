@@ -4,6 +4,7 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import { Protocol } from "pmtiles";
 import "./style.css";
+import { SearchControl } from "./ui/search";
 
 // Upper West Side, our pilot area.
 const UWS_CENTER: [number, number] = [-73.9754, 40.787];
@@ -31,7 +32,7 @@ setWorkerUrl(maplibreWorkerUrl);
 const protocol = new Protocol();
 addProtocol("pmtiles", protocol.tile);
 
-new MapLibreMap({
+const map = new MapLibreMap({
   container: "map",
   center: UWS_CENTER,
   zoom: 14.5,
@@ -52,3 +53,6 @@ new MapLibreMap({
     layers: layers("protomaps", namedFlavor("light"), { lang: "en" }),
   },
 });
+
+// Address search and "use my location" (top-left).
+map.addControl(new SearchControl({ bounds: NYC_BOUNDS }), "top-left");
