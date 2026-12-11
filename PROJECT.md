@@ -33,7 +33,7 @@ Rerun with `python -m nycparking.profile`. All dataset IDs are in `pipeline/nycp
 
 - **Size.** Citywide: 10.6M tickets (FY2016), 15.7M (FY2026). UWS (precincts 20 and 24): about 330K a year. The full UWS year downloaded in about 4.5 minutes without an app token. Citywide will need the token or NYC Open Data's bulk file download.
 - **Locations are good.** 99% of tickets have a house number, but about 15% of those are really a compass letter (`N`/`S`/`E`/`W`, the side of the street). These are flagged `front_or_opposite = 'I'`. They're located from an intersection ("20ft E/of Broadway" in `intersecting_street`) and usually have only the main street's code, so G2 must place them separately. 98% have the DOF street code for the street, and 85% also have the codes for the two cross streets, which identifies the block directly. Only 16–24K distinct addresses per UWS year, so geocoding is cheap.
-- **Street names are inconsistent.** e.g. "West End Ave" vs "WEST END AVE", and "CPW" vs "Central Park West". The street codes avoid most of this.
+- **Street names are inconsistent.** e.g. "West End Ave" vs "WEST END AVE", and "CPW" vs "Central Park West". The street codes avoid most of this. `clean.py` normalizes the common variants (e.g. "W 86th St" → "W 86 ST"), but street codes stay the reliable key.
 - **Times** are `HHMM` + `A`/`P` (e.g. `0914A`). A few dozen per year lack the A/P or are malformed (`013.P`, `25P`).
 - **About 2% of dates fall outside their fiscal year,** some impossible (1973, 2028). These need filtering.
 - **Violation codes** are numbers, but the description carries sub-types (e.g. 46A non-commercial vs 46B commercial double parking). Descriptions are missing for 1–10% of rows.
@@ -108,10 +108,10 @@ Each task is sized for one agent. **Ready** tasks can run at the same time. They
 
 | ID | Task | Status | Depends on | Touches |
 |---|---|---|---|---|
-| D1 | **Clean tickets:** turn raw downloads into the clean-ticket format in `schema.py` (merge renamed columns, parse times like `0914A`, drop bad dates, normalize county and street names). Test on FY2016 and FY2026. | Ready | – | `pipeline/nycparking/clean.py`, tests |
+| D1 | **Clean tickets:** turn raw downloads into the clean-ticket format in `schema.py` (merge renamed columns, parse times like `0914A`, drop bad dates, normalize county and street names). Test on FY2016 and FY2026. | **Done** (run `python -m nycparking.clean`; drops about 1.9% of rows, nearly all outside the fiscal year) | – | `pipeline/nycparking/clean.py`, tests |
 | D2 | **Download all UWS years** FY2014–FY2027 with `fetch.py` (about an hour without an app token). | Ready (faster after you add the app token) | – | `data/raw/` only |
 | G1 | **Block-faces from LION:** download NYC's LION street map, build UWS block-face lines (ID, street, cross streets, side, address ranges, street codes). Uses the DuckDB spatial extension. | Ready | – | `pipeline/nycparking/blockfaces.py`, tests |
-| G2 | **Match tickets to block-faces:** first by DOF street codes + house-number ranges (LION has both, so the pilot may not need Geosupport), with Geosupport as a fallback. Report the match rate. | Waiting | D1, G1 | `pipeline/nycparking/match.py`, tests |
+| G2 | **Match tickets to block-faces:** first by DOF street codes + house-number ranges (LION has both, so the pilot may not need Geosupport), with Geosupport as a fallback. About 15% of tickets have `front_or_opposite = 'I'`: no house number, only N/S/E/W and an offset from a cross street in `intersecting_street` ("20ft E/of Broadway"). Place these separately. Report the match rate. | Waiting (D1 done; needs G1) | D1, G1 | `pipeline/nycparking/match.py`, tests |
 | M1 | **Risk model v0:** group tickets into agent visits, estimate hourly visit chance per block-face (recent data weighted more, thin data pulled toward street/area averages), set confidence. Output in the risk contract format. | Waiting | G2 | `pipeline/nycparking/model.py`, tests |
 | M2 | **Risk map tiles:** convert risk output to PMTiles with tippecanoe in Docker (source layer `blockfaces`). Can be built now against the fake sample. | Ready | – | `pipeline/nycparking/tiles.py` |
 | W1 | **Risk layer:** draw block-faces on the map colored by risk for the selected hour, from the fake sample. | Ready | – | `web/src/layers/`, small wiring in `main.ts` |
