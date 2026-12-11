@@ -27,6 +27,23 @@ A user picks a spot on the map (or uses their location), chooses "right now" or 
 - 2020–21 data is distorted by COVID.
 - Results are estimates, and users need a clear disclaimer.
 
+### What the data actually looks like (UWS sample, FY2016 and FY2026)
+
+Rerun with `python -m nycparking.profile`. All dataset IDs are in `pipeline/nycparking/config.py`.
+
+- **Size.** Citywide: 10.6M tickets (FY2016), 15.7M (FY2026). UWS (precincts 20 and 24): about 330K a year. The full UWS year downloaded in about 4.5 minutes without an app token. Citywide will need the token or NYC Open Data's bulk file download.
+- **Locations are good.** 99% of tickets have a house number. 98% have the DOF street code for the street, and 85% also have the codes for the two cross streets, which identifies the block directly. Only 16–24K distinct addresses per UWS year, so geocoding is cheap.
+- **Street names are inconsistent.** e.g. "West End Ave" vs "WEST END AVE", and "CPW" vs "Central Park West". The street codes avoid most of this.
+- **Times** are `HHMM` + `A`/`P` (e.g. `0914A`). A few dozen per year lack the A/P or are malformed (`013.P`, `25P`).
+- **About 2% of dates fall outside their fiscal year,** some impossible (1973, 2028). These need filtering.
+- **Violation codes** are numbers, but the description carries sub-types (e.g. 46A non-commercial vs 46B commercial double parking). Descriptions are missing for 1–10% of rows.
+- **Columns renamed between years.** `violation_in_front_of_or_opposite` → `violation_in_front_of_or`, `no_standing_or_stopping_violation` → `no_standing_or_stopping`. FY2026 adds `fiscal_year`.
+- **Agents are identified.** `issuer_code` is present on 98%+ of tickets (742 distinct UWS agents in FY2026), so multiple tickets from one pass of one agent can be grouped into a single "visit".
+- **Enforcement shifts are real.** Street-cleaning tickets nearly doubled from FY2016 to FY2026 (46K → 87K), and Sanitation (agency `S`) went from 1.5K to 13.8K tickets. Recent data must count more.
+- **Camera tickets have no precinct.** 43% of all FY2026 tickets (6.7M) have no precinct, so a precinct filter skips them. Nearly all are camera tickets: agency `V` (school-zone speed, red light, bus lane: driving violations, not parking) and agency `M` (MTA bus-mounted cameras catching cars in bus stops and bus lanes, located like "SB 10th Ave @ W 204t"). None on the main UWS avenues were found without a precinct. Decision for the MVP: model only tickets written by agents. Bus-camera tickets are a possible later addition for bus-route blocks.
+- **Mostly traffic agents.** Agency `T` (Traffic Enforcement) writes about 90–95% of UWS tickets.
+- **Vehicle columns are dropped at download** (plate, make, color, etc.). Plate *type* (passenger vs commercial) and registration state are kept, because commercial vehicles face different rules.
+
 ## Decisions
 
 | Decision | Why |
@@ -68,13 +85,36 @@ A user picks a spot on the map (or uses their location), chooses "right now" or 
 
 ## Roadmap
 
+**Foundation (done)**
 - [x] Set up the codebase (docs, Python and web skeletons)
-- [ ] Connect GitHub: run `gh auth login`, add or create the private repo, push
 - [x] Show the NYC-only basemap in the browser
-- [ ] Find the ticket dataset IDs through the NYC Open Data catalog
-- [ ] Download a UWS sample (precincts 20 and 24, one recent and one older year) to Parquet
-- [ ] Profile the data and record findings here
-- [ ] Next: install Geosupport, geocoding, block-faces, risk model, map tiles, deploy
+- [x] Find the ticket dataset IDs (all fiscal years 2014–2027, in `config.py`)
+- [x] Download a UWS sample (FY2016 and FY2026) and profile it (findings above)
+- [x] Set up for parallel agents: data contracts (`schema.py`, `risk.ts`), fake risk sample, agent rules in CLAUDE.md, command permissions (`.claude/settings.json`)
+- [ ] Connect GitHub: run `gh auth login`, add or create the private repo, push *(you)*
+
+### Task board
+
+Each task is sized for one agent. **Ready** tasks can run at the same time. They touch different folders and build against the contracts. To start one, open a Claude Code session and say e.g. *"Do task D1 from the task board."* (Agents follow the rules in CLAUDE.md: own worktree and branch, report back, you merge.)
+
+**Suggested first wave:** D1, G1, W1, W4. All four are independent.
+
+| ID | Task | Status | Depends on | Touches |
+|---|---|---|---|---|
+| D1 | **Clean tickets:** turn raw downloads into the clean-ticket format in `schema.py` (merge renamed columns, parse times like `0914A`, drop bad dates, normalize county and street names). Test on FY2016 and FY2026. | Ready | – | `pipeline/nycparking/clean.py`, tests |
+| D2 | **Download all UWS years** FY2014–FY2027 with `fetch.py` (about an hour without an app token). | Ready (faster after you add the app token) | – | `data/raw/` only |
+| G1 | **Block-faces from LION:** download NYC's LION street map, build UWS block-face lines (ID, street, cross streets, side, address ranges, street codes). Uses the DuckDB spatial extension. | Ready | – | `pipeline/nycparking/blockfaces.py`, tests |
+| G2 | **Match tickets to block-faces:** first by DOF street codes + house-number ranges (LION has both, so the pilot may not need Geosupport), with Geosupport as a fallback. Report the match rate. | Waiting | D1, G1 | `pipeline/nycparking/match.py`, tests |
+| M1 | **Risk model v0:** group tickets into agent visits, estimate hourly visit chance per block-face (recent data weighted more, thin data pulled toward street/area averages), set confidence. Output in the risk contract format. | Waiting | G2 | `pipeline/nycparking/model.py`, tests |
+| M2 | **Risk map tiles:** convert risk output to PMTiles with tippecanoe in Docker (source layer `blockfaces`). Can be built now against the fake sample. | Ready | – | `pipeline/nycparking/tiles.py` |
+| W1 | **Risk layer:** draw block-faces on the map colored by risk for the selected hour, from the fake sample. | Ready | – | `web/src/layers/`, small wiring in `main.ts` |
+| W2 | **Time controls:** "right now" vs. a chosen day and time, plus how long you're staying. | Ready | – | `web/src/ui/time/`, small wiring in `main.ts` |
+| W3 | **Spot panel:** tap a block-face to see % chance + confidence, and a chart of how it changes over the next hours. | Ready (easier after W1) | – | `web/src/ui/panel/` |
+| W4 | **Search and location:** address search box (NYC GeoSearch) and "use my location". | Ready | – | `web/src/ui/search/` |
+| W5 | **Trust text:** disclaimer, data and map credits, short privacy note. | Ready | – | `web/src/ui/about/` |
+| X1 | **Deploy:** Cloudflare Pages for the site, R2 for map files. | Blocked: needs your Cloudflare account | GitHub | config only |
+
+**Things only you can do:** `gh auth login` (GitHub), NYC Open Data app token in `.env` (speeds up D2), Cloudflare account (X1). Install Geosupport only if G2 reports a low match rate.
 
 **Map look (after the risk layer exists / post-MVP)**
 - [ ] Customize the basemap style: likely a muted theme (grayscale or soft light) with fewer place icons, so the risk colors stand out. Colors, labels, icons and fonts are all adjustable, and Maputnik is a visual editor for this.

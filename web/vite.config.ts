@@ -1,10 +1,28 @@
+import { execSync } from "node:child_process";
 import { createReadStream, statSync } from "node:fs";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { defineConfig, type Plugin } from "vite";
 
-// Map files (*.pmtiles) live in ../data/tiles, which is gitignored and too big to bundle.
+// The main checkout's folder, even inside a git worktree. data/ is gitignored, so it only
+// exists there; worktrees share it instead of each downloading their own copy.
+function mainCheckout(): string {
+  try {
+    const common = execSync(
+      "git rev-parse --path-format=absolute --git-common-dir",
+      { cwd: __dirname, encoding: "utf8" },
+    ).trim();
+    return dirname(common);
+  } catch {
+    return resolve(__dirname, "..");
+  }
+}
+
+// Map files (*.pmtiles) live in data/tiles, which is gitignored and too big to bundle.
 // In dev we serve them at /tiles/*. Production serves them from Cloudflare R2 instead.
-const TILES_DIR = resolve(__dirname, "../data/tiles");
+const TILES_DIR = resolve(
+  process.env.NYCPARKING_DATA_DIR ?? resolve(mainCheckout(), "data"),
+  "tiles",
+);
 
 function serveLocalTiles(): Plugin {
   return {
