@@ -27,7 +27,11 @@ CLEAN_TICKET_COLUMNS: dict[str, str] = {
     "street_code2": "INTEGER",  # cross street on one end (NULL if 0)
     "street_code3": "INTEGER",  # cross street on the other end (NULL if 0)
     "intersecting_street": "VARCHAR",
-    "front_or_opposite": "VARCHAR",  # 'F' or 'O' (either column name across years)
+    # Either column name across years. 'F' in front of the address, 'O' opposite it,
+    # 'I' located from an intersection (house_number is then N/S/E/W, the side of the
+    # street, and intersecting_street says e.g. "20ft E/of Broadway"), 'R' probably
+    # rear (rare). May be NULL.
+    "front_or_opposite": "VARCHAR",
     "plate_type": "VARCHAR",  # e.g. 'PAS' passenger, 'COM' commercial
     "registration_state": "VARCHAR",
 }

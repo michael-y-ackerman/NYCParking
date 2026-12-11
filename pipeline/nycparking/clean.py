@@ -259,6 +259,9 @@ def clean_file(con: duckdb.DuckDBPyConnection, raw_file: Path, out_file: Path, f
         from raw
         """
     )
+    # TODO(follow-up): rows dated just before the fiscal year are dropped here, per the
+    # contract. They may be real tickets missing from the previous year's file. See
+    # "Open issues" in PROJECT.md.
     fy_start, fy_end = f"{fy - 1}-07-01", f"{fy}-06-30"
     counts = con.sql(
         f"""
