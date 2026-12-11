@@ -5,7 +5,7 @@ Usage (from pipeline/):
     .venv/Scripts/python -m nycparking.blockfaces --precincts     # citywide
 
 Downloads (once) LION and the NYPD precinct boundaries into data/raw/, then writes
-data/processed/blockfaces/blockfaces.parquet (columns: BLOCKFACE_COLUMNS) and a GeoJSON
+data/processed/blockfaces/blockfaces.parquet (columns: schema.BLOCKFACE_COLUMNS) and a GeoJSON
 copy next to it for viewing (e.g. drag it onto geojson.io or into QGIS).
 
 How a block-face is built:
@@ -39,6 +39,7 @@ import duckdb
 import requests
 
 from nycparking import config
+from nycparking.schema import BLOCKFACE_COLUMNS
 
 # LION is published by NYC Planning ("BYTES of the BIG APPLE") a few times a year:
 # release 26d = 2026, 4th release. Newer releases follow the same URL pattern.
@@ -69,27 +70,6 @@ DEFAULT_STREET_WIDTH_FT = 30.0
 MIN_OFFSET_FT, MAX_OFFSET_FT = 8.0, 35.0
 ARC_STEP_DEGREES = 5.0
 
-# Output: data/processed/blockfaces/blockfaces.parquet.
-# Read by ticket matching (G2) and the risk model (M1). Not yet in schema.py: proposed.
-BLOCKFACE_COLUMNS: dict[str, str] = {
-    # name: DuckDB type
-    "blockface_id": "VARCHAR",  # LION segment ID + side of the chain's first segment
-    "boro": "SMALLINT",  # 1 Manhattan, 2 Bronx, 3 Brooklyn, 4 Queens, 5 Staten Island
-    "street_code": "INTEGER",  # 5-digit DOF street code (= ticket street_code1)
-    "street": "VARCHAR",  # display name, e.g. 'Amsterdam Ave', 'W 86th St'
-    "side": "VARCHAR",  # 'N', 'E', 'S' or 'W' side of the street
-    "from_street": "VARCHAR",  # cross street at the start (curb on the right)
-    "to_street": "VARCHAR",  # cross street at the end
-    "from_street_codes": "INTEGER[]",  # DOF codes of every other street at the start node
-    "to_street_codes": "INTEGER[]",  # ... and at the end node (= ticket street_code2/3)
-    "low_house": "INTEGER",  # lowest house number on this side (NULL if none)
-    "high_house": "INTEGER",  # highest house number on this side
-    "parking_lanes": "SMALLINT",  # LION Number_Park_Lanes for the street (NULL if blank)
-    "precinct": "SMALLINT",  # NYPD precinct containing the curb line's midpoint
-    "length_ft": "DOUBLE",  # length of the street's center line along the block
-    "segment_ids": "VARCHAR[]",  # LION SegmentIDs, in order
-    "geometry": "GEOMETRY",  # LineString along the curb, WGS84 (lon/lat)
-}
 
 Point = tuple[float, float]
 
@@ -382,6 +362,9 @@ def _edges(seg: Segment) -> list[_Edge]:
 
 def build_blockfaces(segments: list[Segment]) -> list[Blockface]:
     """Chain center-line segments into block-faces (see module docstring)."""
+    # TODO(follow-up): where LION's center line forks (Broadway at W 72nd-74th and W 107th
+    # Sts), the fork node ends the chain, leaving a few short dead-end pieces (6 on the
+    # UWS). Check in G2 whether tickets land on them; if so, merge them into neighbors.
     segments = sorted(segments, key=lambda s: s.segment_id)
     node_codes: dict[str, set[str]] = defaultdict(set)
     degree: dict[tuple[str, str], int] = defaultdict(int)
