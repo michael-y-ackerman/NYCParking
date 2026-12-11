@@ -3,10 +3,10 @@ import { addProtocol, Map as MapLibreMap, setWorkerUrl } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import { Protocol } from "pmtiles";
-import { addRiskLayer } from "./layers/riskLayer";
-import { hourOfWeek } from "./risk";
+import { addRiskLayer, setRiskHour } from "./layers/riskLayer";
 import "./style.css";
 import { SearchControl } from "./ui/search";
+import { TimeControl } from "./ui/time";
 
 // Upper West Side, our pilot area.
 const UWS_CENTER: [number, number] = [-73.9754, 40.787];
@@ -56,8 +56,16 @@ const map = new MapLibreMap({
   },
 });
 
-// Risk colors for the current NYC hour. The time controls (W2) will call setRiskHour.
-map.on("load", () => addRiskLayer(map, hourOfWeek(new Date())));
+// "Now" or a later day and hour, plus how long you're staying (bottom-left).
+// TODO(follow-up): task W3. The spot panel reads time.getSelection() and time.onChange().
+const time = new TimeControl();
+map.addControl(time, "bottom-left");
+
+// Risk colors for the chosen start hour (NYC time); recolor when the choice changes.
+map.on("load", () => {
+  addRiskLayer(map, time.getSelection().startHour);
+  time.onChange((selection) => setRiskHour(map, selection.startHour));
+});
 
 // Address search and "use my location" (top-left).
 // TODO(follow-up): task W3. Pass onPick to open the spot panel for the nearest block-face.
