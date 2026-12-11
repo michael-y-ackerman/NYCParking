@@ -1,0 +1,39 @@
+// Screenshots of the app in its main states, for eyeballing layout (not a pass/fail test).
+// Run with `npm run e2e:screenshots`; images land in web/e2e/screenshots/ (gitignored),
+// one set per project (desktop 1280x720, phone 390x844).
+
+import { expect, test } from "@playwright/test";
+import { mockGeoSearch, openApp, W79_RESULT } from "./helpers";
+
+test("@screenshots app states", async ({ page }, info) => {
+  await mockGeoSearch(page);
+  await openApp(page);
+  const shot = (name: string) =>
+    page.screenshot({
+      path: `e2e/screenshots/${info.project.name}-${name}.png`,
+    });
+
+  await shot("1-start");
+
+  await page.getByRole("combobox", { name: /search/i }).fill("200 W 79th St");
+  await page.getByRole("option", { name: W79_RESULT.label }).click();
+  const panel = page.getByRole("region", { name: "Ticket risk for this spot" });
+  await expect(panel).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  await shot("2-search-panel");
+
+  // Close the panel first: on phones it covers the time bar (see smoke.spec.ts).
+  await panel.getByRole("button", { name: "Close" }).click();
+  await page.getByRole("button", { name: "Later" }).click();
+  await shot("3-later");
+
+  await page.getByRole("combobox", { name: /search/i }).fill("200 W 79 St");
+  await page.getByRole("option", { name: W79_RESULT.label }).click();
+  await expect(panel).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  await shot("4-later-panel");
+
+  await page.getByRole("button", { name: "About" }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await shot("5-about");
+});
