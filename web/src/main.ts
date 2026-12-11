@@ -6,6 +6,7 @@ import { Protocol } from "pmtiles";
 import { addRiskLayer } from "./layers/riskLayer";
 import { hourOfWeek } from "./risk";
 import "./style.css";
+import { SpotPanel } from "./ui/panel";
 import { SearchControl } from "./ui/search";
 
 // Upper West Side, our pilot area.
@@ -59,6 +60,21 @@ const map = new MapLibreMap({
 // Risk colors for the current NYC hour. The time controls (W2) will call setRiskHour.
 map.on("load", () => addRiskLayer(map, hourOfWeek(new Date())));
 
-// Address search and "use my location" (top-left).
-// TODO(follow-up): task W3. Pass onPick to open the spot panel for the nearest block-face.
-map.addControl(new SearchControl({ bounds: NYC_BOUNDS }), "top-left");
+// Tap a block-face to see the ticket risk for a stay there.
+// Until the time controls (W2) exist: a stay of DEFAULT_STAY_HOURS starting now.
+// W2 hooks in by calling spotPanel.update(start, durationHours), start = hour-of-week or "now".
+const DEFAULT_STAY_HOURS = 1;
+const spotPanel = new SpotPanel(map, {
+  start: "now",
+  durationHours: DEFAULT_STAY_HOURS,
+});
+
+// Address search and "use my location" (top-left). Picking a place opens the spot panel
+// for the nearest block-face.
+map.addControl(
+  new SearchControl({
+    bounds: NYC_BOUNDS,
+    onPick: (place) => void spotPanel.openNearest(place.lng, place.lat),
+  }),
+  "top-left",
+);

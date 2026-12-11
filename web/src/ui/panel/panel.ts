@@ -1,0 +1,229 @@
+// Spot panel: tap a block-face (or pick a place in search) to see the chance of a ticket
+// for your stay, how sure we are, and how the risk changes over the next hours.
+// A bottom sheet on phones, a card on the right on wider screens.
+
+import type {
+  MapGeoJSONFeature,
+  Map as MapLibreMap,
+  PointLike,
+} from "maplibre-gl";
+import { RISK_LAYER_ID } from "../../layers/riskLayer";
+import { hourOfWeek, stayRisk, type BlockFaceProps } from "../../risk";
+import { riskChartSvg } from "./chart";
+import {
+  confidenceHint,
+  confidenceLabel,
+  describeBlockFace,
+  formatDuration,
+  formatHourOfWeek,
+  formatPercent,
+  riskColor,
+  riskWord,
+  toConfidence,
+} from "./format";
+import { setHighlight } from "./highlight";
+import { metersPerPixel, nearestFeature } from "./nearest";
+import "./panel.css";
+
+/** How far from a tap (in screen pixels) a block-face still counts as tapped. */
+const TAP_RADIUS_PX = 16;
+/** How far from a searched address or your location (in meters) to look for a curb. */
+const PICK_RADIUS_M = 60;
+
+/** Hour-of-week index (0 = Monday 00:00 NYC time), or "now" for the current NYC hour. */
+export type StayStart = number | "now";
+
+export interface StayTime {
+  /** When the stay starts. "now" is read from the clock each time the panel renders. */
+  start: StayStart;
+  /** Length of the stay in hours. */
+  durationHours: number;
+}
+
+export class SpotPanel {
+  private readonly map: MapLibreMap;
+  private readonly root: HTMLElement;
+  private readonly body: HTMLElement;
+  private stay: StayTime;
+  private selected: BlockFaceProps | null = null;
+  /** Bumped on every pick, so a slow pick never overrides a newer one. */
+  private pickToken = 0;
+
+  constructor(map: MapLibreMap, stay: StayTime) {
+    this.map = map;
+    this.stay = stay;
+
+    this.root = document.createElement("section");
+    this.root.className = "spot-panel";
+    this.root.setAttribute("aria-label", "Ticket risk for this spot");
+    this.root.hidden = true;
+
+    const close = document.createElement("button");
+    close.type = "button";
+    close.className = "spot-close";
+    close.setAttribute("aria-label", "Close");
+    close.textContent = "×";
+    close.addEventListener("click", () => this.close());
+
+    this.body = document.createElement("div");
+    this.body.className = "spot-body";
+    this.body.setAttribute("aria-live", "polite");
+
+    this.root.append(close, this.body);
+    document.body.append(this.root);
+
+    this.root.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") this.close();
+    });
+
+    map.on("click", (e) => {
+      const feature = this.featureNear(
+        e.lngLat.lng,
+        e.lngLat.lat,
+        e.point,
+        TAP_RADIUS_PX,
+      );
+      if (feature) this.open(feature);
+      else this.close();
+    });
+    // Show a hand cursor over block-faces on desktop, so they look tappable.
+    map.on("mouseenter", RISK_LAYER_ID, () => {
+      map.getCanvas().style.cursor = "pointer";
+    });
+    map.on("mouseleave", RISK_LAYER_ID, () => {
+      map.getCanvas().style.cursor = "";
+    });
+  }
+
+  /** Change the stay (the time controls call this). Re-renders an open panel. */
+  update(start: StayStart, durationHours: number): void {
+    this.stay = { start, durationHours };
+    if (this.selected) this.render();
+  }
+
+  /** Show the panel for a block-face's properties. */
+  open(props: BlockFaceProps): void {
+    this.pickToken++;
+    this.selected = props;
+    setHighlight(this.map, String(props.id));
+    this.render();
+    this.root.hidden = false;
+  }
+
+  close(): void {
+    this.pickToken++;
+    this.selected = null;
+    this.root.hidden = true;
+    setHighlight(this.map, null);
+  }
+
+  /**
+   * Open the panel for the block-face nearest a place (a search result or the user's
+   * location). Waits for the map to finish moving there, since only drawn block-faces
+   * can be found. Returns false if no block-face is close enough.
+   */
+  openNearest(lng: number, lat: number): Promise<boolean> {
+    const token = ++this.pickToken;
+    return new Promise((resolve) => {
+      this.map.once("idle", () => {
+        if (token !== this.pickToken) return resolve(false);
+        const radiusPx = Math.ceil(
+          PICK_RADIUS_M / metersPerPixel(lat, this.map.getZoom()),
+        );
+        const point = this.map.project([lng, lat]);
+        const feature = this.featureNear(
+          lng,
+          lat,
+          point,
+          radiusPx,
+          PICK_RADIUS_M,
+        );
+        // TODO(follow-up): task W8. Say "No data here yet" when nothing is close enough.
+        if (feature) this.open(feature);
+        else this.close();
+        resolve(feature !== null);
+      });
+    });
+  }
+
+  /** The drawn block-face nearest (lng, lat) within a square of `radiusPx` around `point`. */
+  private featureNear(
+    lng: number,
+    lat: number,
+    point: { x: number; y: number },
+    radiusPx: number,
+    maxMeters = Infinity,
+  ): BlockFaceProps | null {
+    if (!this.map.getLayer(RISK_LAYER_ID)) return null;
+    const box: [PointLike, PointLike] = [
+      [point.x - radiusPx, point.y - radiusPx],
+      [point.x + radiusPx, point.y + radiusPx],
+    ];
+    const features: MapGeoJSONFeature[] = this.map.queryRenderedFeatures(box, {
+      layers: [RISK_LAYER_ID],
+    });
+    const nearest = nearestFeature(features, lng, lat, maxMeters);
+    return nearest ? (nearest.feature.properties as BlockFaceProps) : null;
+  }
+
+  private render(): void {
+    const props = this.selected;
+    if (!props) return;
+    const { start: stayStart, durationHours } = this.stay;
+    const startHour = stayStart === "now" ? hourOfWeek(new Date()) : stayStart;
+    const risk = stayRisk(props, startHour, durationHours);
+    const conf = toConfidence(props.conf);
+    const { title, between } = describeBlockFace(props);
+    const start = stayStart === "now" ? "now" : formatHourOfWeek(startHour);
+
+    const heading = el("h2", "spot-title", title);
+    const sub = el("p", "spot-between", between);
+    sub.hidden = between === "";
+
+    const big = el("div", "spot-percent", formatPercent(risk));
+    big.style.color = riskColor(risk);
+    const word = el("div", "spot-word", riskWord(risk));
+    const context = el(
+      "p",
+      "spot-context",
+      `chance of a ticket if you park here for ${formatDuration(durationHours)}, starting ${start}`,
+    );
+    const answer = el("div", "spot-answer");
+    const number = el("div", "spot-number");
+    number.append(big, word);
+    answer.append(number, context);
+
+    const confidence = el("p", `spot-conf spot-conf-${conf}`);
+    confidence.append(
+      el("strong", "", confidenceLabel(conf)),
+      document.createTextNode(`. ${confidenceHint(conf)}`),
+    );
+
+    const chart = el("figure", "spot-chart");
+    const caption = el("figcaption", "", "Chance of a ticket, hour by hour");
+    chart.append(caption);
+    chart.insertAdjacentHTML(
+      "beforeend",
+      riskChartSvg(props, startHour, durationHours),
+    );
+
+    const note = el(
+      "p",
+      "spot-note",
+      "Estimate from past tickets. Not a guarantee.",
+    );
+
+    this.body.replaceChildren(heading, sub, answer, confidence, chart, note);
+  }
+}
+
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className: string,
+  text?: string,
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
