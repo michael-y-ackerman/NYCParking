@@ -55,4 +55,5 @@ const map = new MapLibreMap({
 });
 
 // Address search and "use my location" (top-left).
+// TODO(follow-up): task W3. Pass onPick to open the spot panel for the nearest block-face.
 map.addControl(new SearchControl({ bounds: NYC_BOUNDS }), "top-left");

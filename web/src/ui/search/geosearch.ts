@@ -1,6 +1,8 @@
 // NYC GeoSearch: NYC Planning's free address search (https://geosearch.planninglabs.nyc).
 // It only knows NYC addresses, needs no key, and returns GeoJSON points.
 
+// It's a free city service with no uptime guarantee. If it's down, search shows an error and
+// "use my location" still works. Decided 2026-12-11: no backup geocoder for the MVP.
 export const GEOSEARCH_URL =
   "https://geosearch.planninglabs.nyc/v2/autocomplete";
 
