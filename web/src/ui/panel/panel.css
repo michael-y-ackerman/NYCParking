@@ -176,3 +176,30 @@
   font-size: 12px;
   color: #666;
 }
+
+/* "No data here yet" (W8): shown when a searched place has no block-face nearby. */
+.spot-nodata {
+  margin: 8px 0 0;
+  color: #333;
+}
+
+.spot-action {
+  margin-top: 12px;
+  padding: 10px 14px;
+  border: 0;
+  border-radius: 8px;
+  background: #1f5fbf;
+  color: #fff;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.spot-action:hover {
+  background: #194f9f;
+}
+
+.spot-action:focus-visible {
+  outline: 2px solid #1f5fbf;
+  outline-offset: 2px;
+}
