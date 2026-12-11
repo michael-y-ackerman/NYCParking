@@ -32,7 +32,7 @@ A user picks a spot on the map (or uses their location), chooses "right now" or 
 Rerun with `python -m nycparking.profile`. All dataset IDs are in `pipeline/nycparking/config.py`.
 
 - **Size.** Citywide: 10.6M tickets (FY2016), 15.7M (FY2026). UWS (precincts 20 and 24): about 330K a year. The full UWS year downloaded in about 4.5 minutes without an app token. Citywide will need the token or NYC Open Data's bulk file download.
-- **Locations are good.** 99% of tickets have a house number. 98% have the DOF street code for the street, and 85% also have the codes for the two cross streets, which identifies the block directly. Only 16–24K distinct addresses per UWS year, so geocoding is cheap.
+- **Locations are good.** 99% of tickets have a house number, but about 15% of those are really a compass letter (`N`/`S`/`E`/`W`, the side of the street). These are flagged `front_or_opposite = 'I'`. They're located from an intersection ("20ft E/of Broadway" in `intersecting_street`) and usually have only the main street's code, so G2 must place them separately. 98% have the DOF street code for the street, and 85% also have the codes for the two cross streets, which identifies the block directly. Only 16–24K distinct addresses per UWS year, so geocoding is cheap.
 - **Street names are inconsistent.** e.g. "West End Ave" vs "WEST END AVE", and "CPW" vs "Central Park West". The street codes avoid most of this.
 - **Times** are `HHMM` + `A`/`P` (e.g. `0914A`). A few dozen per year lack the A/P or are malformed (`013.P`, `25P`).
 - **About 2% of dates fall outside their fiscal year,** some impossible (1973, 2028). These need filtering.
@@ -123,6 +123,12 @@ Each task is sized for one agent. **Ready** tasks can run at the same time. They
 | X2 | **Data in the cloud:** store raw and processed Parquet in R2 (DuckDB reads it from there directly) and run the pipeline on a schedule in GitHub Actions, so no data has to live on a PC. Citywide, all years is roughly 3 GB. | Blocked: needs GitHub + Cloudflare | X1 | `pipeline/` config, `.github/workflows/` |
 
 **Things only you can do:** `gh auth login` (GitHub), NYC Open Data app token in `.env` (speeds up D2), Cloudflare account (X1). Install Geosupport only if G2 reports a low match rate.
+
+### Open issues
+
+Deferred questions and checks to come back to. Each one says why it matters and what would settle it.
+
+- [ ] **Tickets dated just before their fiscal year (revisit after the MVP is running).** Each yearly dataset holds about 6,000 UWS tickets (about 2%) dated in the last week of June *before* the year starts. They look real: probably tickets written in late June but sorted into the next year's file. Their dates and times are accurate either way. `clean.py` drops them, as the clean-ticket contract says. If they *don't* also appear in the previous year's file, we're losing about 2% of real tickets, all from late June. Impact on the model is small. *To settle:* once D2 has downloaded all years, check whether those summons numbers appear in the previous year's file. If not, keep them under their real date and remove duplicates across years by summons number (a contract change). Decided 2026-12-11: drop for now.
 
 **Map look (after the risk layer exists / post-MVP)**
 - [ ] Customize the basemap style: likely a muted theme (grayscale or soft light) with fewer place icons, so the risk colors stand out. Colors, labels, icons and fonts are all adjustable, and Maputnik is a visual editor for this.
