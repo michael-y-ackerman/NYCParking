@@ -70,8 +70,13 @@ A user picks a spot on the map (or uses their location), chooses "right now" or 
 
 - [x] Set up the codebase (docs, Python and web skeletons)
 - [ ] Connect GitHub: run `gh auth login`, add or create the private repo, push
-- [x] Show the NYC-only basemap in the browser (fonts and icons still load from Protomaps' public site; self-host before launch)
+- [x] Show the NYC-only basemap in the browser
 - [ ] Find the ticket dataset IDs through the NYC Open Data catalog
 - [ ] Download a UWS sample (precincts 20 and 24, one recent and one older year) to Parquet
 - [ ] Profile the data and record findings here
 - [ ] Next: install Geosupport, geocoding, block-faces, risk model, map tiles, deploy
+
+**Map look (after the risk layer exists / post-MVP)**
+- [ ] Customize the basemap style: likely a muted theme (grayscale or soft light) with fewer place icons, so the risk colors stand out. Colors, labels, icons and fonts are all adjustable, and Maputnik is a visual editor for this.
+- [ ] Hide areas outside NYC (mostly New Jersey) with a mask that fades everything outside the city border.
+- [ ] Self-host the map fonts and icons (currently loaded from Protomaps' public site).
