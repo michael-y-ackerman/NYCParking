@@ -7,6 +7,7 @@ import type {
   Map as MapLibreMap,
   PointLike,
 } from "maplibre-gl";
+import { riskCoverage } from "../../layers/coverage";
 import { RISK_LAYER_ID } from "../../layers/riskLayer";
 import { hourOfWeek, stayRisk, type BlockFaceProps } from "../../risk";
 import { riskChartSvg } from "./chart";
@@ -23,6 +24,7 @@ import {
 } from "./format";
 import { setHighlight } from "./highlight";
 import { metersPerPixel, nearestFeature } from "./nearest";
+import { noDataKind, noDataMessage } from "./nodata";
 import "./panel.css";
 
 /** How far from a tap (in screen pixels) a block-face still counts as tapped. */
@@ -120,7 +122,8 @@ export class SpotPanel {
   /**
    * Open the panel for the block-face nearest a place (a search result or the user's
    * location). Waits for the map to finish moving there, since only drawn block-faces
-   * can be found. Returns false if no block-face is close enough.
+   * can be found. If no block-face is close enough, says why instead ("No data here yet"
+   * outside the covered area) and returns false.
    */
   openNearest(lng: number, lat: number): Promise<boolean> {
     const token = ++this.pickToken;
@@ -138,12 +141,40 @@ export class SpotPanel {
           radiusPx,
           PICK_RADIUS_M,
         );
-        // TODO(follow-up): task W8. Say "No data here yet" when nothing is close enough.
         if (feature) this.open(feature);
-        else this.close();
+        else void this.showNoData(lng, lat, token);
         resolve(feature !== null);
       });
     });
+  }
+
+  /** Explain that a picked place has no block-face nearby, and why. */
+  private async showNoData(
+    lng: number,
+    lat: number,
+    token: number,
+  ): Promise<void> {
+    this.selected = null;
+    setHighlight(this.map, null);
+    const coverage = await riskCoverage(this.map);
+    if (token !== this.pickToken) return;
+    const message = noDataMessage(noDataKind(coverage, lng, lat));
+
+    const nodes: HTMLElement[] = [
+      el("h2", "spot-title", message.title),
+      el("p", "spot-nodata", message.text),
+    ];
+    if (message.action && coverage) {
+      const button = el("button", "spot-action", message.action);
+      button.type = "button";
+      button.addEventListener("click", () => {
+        this.close();
+        this.map.fitBounds(coverage, { padding: 40, essential: true });
+      });
+      nodes.push(button);
+    }
+    this.body.replaceChildren(...nodes);
+    this.root.hidden = false;
   }
 
   /** The drawn block-face nearest (lng, lat) within a square of `radiusPx` around `point`. */
