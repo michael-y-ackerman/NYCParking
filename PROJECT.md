@@ -113,6 +113,7 @@ Each task is sized for one agent. **Ready** tasks can run at the same time. They
 | W4 | **Search and location:** address search box (NYC GeoSearch) and "use my location". | Ready | – | `web/src/ui/search/` |
 | W5 | **Trust text:** disclaimer, data and map credits, short privacy note. | Ready | – | `web/src/ui/about/` |
 | X1 | **Deploy:** Cloudflare Pages for the site, R2 for map files. | Blocked: needs your Cloudflare account | GitHub | config only |
+| X2 | **Data in the cloud:** store raw and processed Parquet in R2 (DuckDB reads it from there directly) and run the pipeline on a schedule in GitHub Actions, so no data has to live on a PC. Citywide, all years is roughly 3 GB. | Blocked: needs GitHub + Cloudflare | X1 | `pipeline/` config, `.github/workflows/` |
 
 **Things only you can do:** `gh auth login` (GitHub), NYC Open Data app token in `.env` (speeds up D2), Cloudflare account (X1). Install Geosupport only if G2 reports a low match rate.
 
