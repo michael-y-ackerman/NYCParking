@@ -1,6 +1,8 @@
 interface ImportMetaEnv {
   /** Full URL of the basemap .pmtiles file. Unset in dev (served from data/tiles). */
   readonly VITE_BASEMAP_URL?: string;
+  /** Full URL of the risk .pmtiles file. Unset in dev (served from data/tiles). */
+  readonly VITE_RISK_TILES_URL?: string;
 }
 
 interface ImportMeta {
