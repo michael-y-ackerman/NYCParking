@@ -1,0 +1,686 @@
+"""Build block-faces (one curb side of one block) from NYC's LION street map.
+
+Usage (from pipeline/):
+    .venv/Scripts/python -m nycparking.blockfaces                 # pilot precincts
+    .venv/Scripts/python -m nycparking.blockfaces --precincts     # citywide
+
+Downloads (once) LION and the NYPD precinct boundaries into data/raw/, then writes
+data/processed/blockfaces/blockfaces.parquet (columns: schema.BLOCKFACE_COLUMNS) and a GeoJSON
+copy next to it for viewing (e.g. drag it onto geojson.io or into QGIS).
+
+How a block-face is built:
+- LION splits streets into segments at every node, including mid-block nodes (address
+  breaks, driveways, boundary lines). A block-face here runs from one real intersection
+  to the next: same-street segments are chained through nodes where no other street
+  meets.
+- Every segment has a left and a right side. Each chain is walked with the curb on its
+  right, so the two sides of a street become two block-faces.
+- LION's own LBlockFaceID/RBlockFaceID are tax-block faces, not intersection to
+  intersection (the park side of Central Park West is one "block-face" from 59th to
+  110th), so they aren't used.
+- The line is shifted from the street's center line toward the curb by half the street
+  width and trimmed a little at each end, so the two sides and neighboring blocks don't
+  overlap on the map.
+
+LION street codes are the borough digit plus the 5-digit DOF street code that parking
+tickets carry (LION '113610' = ticket street_code1 13610, Broadway in Manhattan).
+"""
+
+import argparse
+import json
+import math
+import struct
+import zipfile
+from collections import defaultdict
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import duckdb
+import requests
+
+from nycparking import config
+from nycparking.schema import BLOCKFACE_COLUMNS
+
+# LION is published by NYC Planning ("BYTES of the BIG APPLE") a few times a year:
+# release 26d = 2026, 4th release. Newer releases follow the same URL pattern.
+LION_RELEASE = "26d"
+LION_URL = "https://s-media.nyc.gov/agencies/dcp/assets/files/zip/data-tools/bytes/lion/nyclion_{release}.zip"
+# "Police Precincts" on NYC Open Data (WGS84 polygons, property 'precinct').
+PRECINCTS_URL = f"https://{config.SOCRATA_DOMAIN}/resource/y76i-bdw7.geojson?$limit=500"
+
+LION_DIR = config.RAW_DIR / "lion"
+PRECINCTS_FILE = config.RAW_DIR / "precincts" / "precincts.geojson"
+OUT_DIR = config.PROCESSED_DIR / "blockfaces"
+
+# LION FeatureTyp values that are streets a car can park on: 0 street, 6 private
+# street, A alley. (Others: railroads, shorelines, paths, boundaries, paper streets.)
+STREET_FEATURE_TYPES = ("0", "6", "A")
+# RB_Layer: G generic center line of a divided street, B both (undivided street),
+# R individual roadbeds. G + B gives one center line per street.
+CENTERLINE_LAYERS = ("G", "B")
+# RW_TYPE (roadway type). Paths (6), step streets (7) and driveways (8) are dropped:
+# they don't end a block. Highways (2), ramps (9) and connectors (12) are kept to find
+# intersections but get no block-faces; so do park drives (NonPed 'D') and roads closed
+# to pedestrians (NonPed 'V'). Curbs: streets (1), bridges (3), alleys (10).
+NON_ROAD_TYPES = ("6", "7", "8")
+CURB_ROAD_TYPES = ("1", "3", "10")
+NO_CURB_NONPED = ("V", "D")
+
+DEFAULT_STREET_WIDTH_FT = 30.0
+MIN_OFFSET_FT, MAX_OFFSET_FT = 8.0, 35.0
+ARC_STEP_DEGREES = 5.0
+
+
+Point = tuple[float, float]
+
+
+# ---------------------------------------------------------------------------
+# Downloads
+# ---------------------------------------------------------------------------
+def download_lion(release: str = LION_RELEASE) -> Path:
+    """Download and unzip LION once. Returns the path to lion.gdb."""
+    gdb = LION_DIR / release / "lion.gdb"
+    if gdb.exists():
+        return gdb
+    zip_path = LION_DIR / f"nyclion_{release}.zip"
+    if not zip_path.exists():
+        print(f"Downloading LION {release} (about 45 MB)...", flush=True)
+        zip_path.parent.mkdir(parents=True, exist_ok=True)
+        resp = requests.get(LION_URL.format(release=release), timeout=600)
+        resp.raise_for_status()
+        if not resp.content.startswith(b"PK"):
+            raise RuntimeError(f"LION release {release!r} not found at NYC Planning")
+        zip_path.write_bytes(resp.content)
+    with zipfile.ZipFile(zip_path) as zf:
+        for name in zf.namelist():
+            # Only the geodatabase, and never a path that escapes the target folder.
+            if not name.startswith("lion/lion.gdb/") or ".." in name or name.endswith("/"):
+                continue
+            target = gdb / Path(name).name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(zf.read(name))
+    return gdb
+
+
+def download_precincts() -> Path:
+    if not PRECINCTS_FILE.exists():
+        print("Downloading NYPD precinct boundaries...", flush=True)
+        resp = requests.get(PRECINCTS_URL, timeout=300)
+        resp.raise_for_status()
+        PRECINCTS_FILE.parent.mkdir(parents=True, exist_ok=True)
+        PRECINCTS_FILE.write_bytes(resp.content)
+    return PRECINCTS_FILE
+
+
+# ---------------------------------------------------------------------------
+# Geometry: LION stores curved streets as arcs, which DuckDB can't read. Decode the
+# WKB ourselves and turn arcs into short straight pieces.
+# ---------------------------------------------------------------------------
+def wkb_to_points(wkb: bytes) -> list[Point]:
+    """Points of a 2D linear WKB geometry, with arcs approximated by straight pieces.
+
+    Handles LineString, MultiLineString, CircularString, CompoundCurve and MultiCurve.
+    Parts of a multi-geometry are joined end to end.
+    """
+    points, _ = _read_wkb(memoryview(wkb), 0)
+    return _dedupe(points)
+
+
+def _read_wkb(buf: memoryview, off: int) -> tuple[list[Point], int]:
+    order = "<" if buf[off] == 1 else ">"
+    (gtype,) = struct.unpack_from(order + "I", buf, off + 1)
+    off += 5
+    if gtype in (2, 8):  # LineString, CircularString
+        (n,) = struct.unpack_from(order + "I", buf, off)
+        off += 4
+        pts = [struct.unpack_from(order + "dd", buf, off + 16 * i) for i in range(n)]
+        off += 16 * n
+        return (pts if gtype == 2 else _linearize_arcs(pts)), off
+    if gtype in (5, 9, 11):  # MultiLineString, CompoundCurve, MultiCurve
+        (n,) = struct.unpack_from(order + "I", buf, off)
+        off += 4
+        pts: list[Point] = []
+        for _ in range(n):
+            part, off = _read_wkb(buf, off)
+            pts.extend(part)
+        return pts, off
+    raise ValueError(f"unsupported WKB geometry type {gtype}")
+
+
+def _linearize_arcs(pts: list[Point]) -> list[Point]:
+    """CircularString points (start, mid, end, mid, end, ...) to a polyline."""
+    out = [pts[0]]
+    for i in range(0, len(pts) - 2, 2):
+        out.extend(_arc(pts[i], pts[i + 1], pts[i + 2])[1:])
+    return out
+
+
+def _arc(p0: Point, p1: Point, p2: Point) -> list[Point]:
+    """Points along the circular arc from p0 through p1 to p2."""
+    (ax, ay), (bx, by), (cx, cy) = p0, p1, p2
+    d = 2 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by))
+    if abs(d) < 1e-9:  # collinear: a straight line
+        return [p0, p2]
+    a2, b2, c2 = ax * ax + ay * ay, bx * bx + by * by, cx * cx + cy * cy
+    ux = (a2 * (by - cy) + b2 * (cy - ay) + c2 * (ay - by)) / d
+    uy = (a2 * (cx - bx) + b2 * (ax - cx) + c2 * (bx - ax)) / d
+    r = math.hypot(ax - ux, ay - uy)
+    t0 = math.atan2(ay - uy, ax - ux)
+    t2 = math.atan2(cy - uy, cx - ux)
+    # Points along a counterclockwise arc turn left: p0 -> p1 -> p2 has positive area.
+    ccw = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax) > 0
+    sweep = (t2 - t0) % (2 * math.pi)  # counterclockwise sweep from p0 to p2
+    if not ccw:
+        sweep -= 2 * math.pi
+    steps = max(1, math.ceil(abs(math.degrees(sweep)) / ARC_STEP_DEGREES))
+    inner = [
+        (ux + r * math.cos(t0 + sweep * i / steps), uy + r * math.sin(t0 + sweep * i / steps))
+        for i in range(1, steps)
+    ]
+    return [p0, *inner, p2]
+
+
+def _dedupe(pts: list[Point]) -> list[Point]:
+    out: list[Point] = []
+    for p in pts:
+        if not out or math.dist(out[-1], p) > 1e-6:
+            out.append(p)
+    return out
+
+
+def polyline_length(pts: list[Point]) -> float:
+    return sum(math.dist(a, b) for a, b in zip(pts, pts[1:], strict=False))
+
+
+def offset_polyline(pts: list[Point], dist: float) -> list[Point]:
+    """Shift a polyline sideways: positive dist moves it to the right of travel."""
+    if len(pts) < 2:
+        return list(pts)
+    normals = []
+    for (x0, y0), (x1, y1) in zip(pts, pts[1:], strict=False):
+        length = math.hypot(x1 - x0, y1 - y0) or 1.0
+        normals.append(((y1 - y0) / length, -(x1 - x0) / length))  # right-hand normal
+    out = []
+    for i, (x, y) in enumerate(pts):
+        if i == 0:
+            nx, ny = normals[0]
+        elif i == len(pts) - 1:
+            nx, ny = normals[-1]
+        else:
+            (ax, ay), (bx, by) = normals[i - 1], normals[i]
+            mx, my = ax + bx, ay + by
+            m = math.hypot(mx, my)
+            cos_half = m / 2  # cos of half the turn angle
+            if m < 1e-9 or cos_half < 0.5:  # hairpin (> 120 degree turn): don't spike
+                nx, ny = bx, by
+            else:
+                nx, ny = mx / m / cos_half, my / m / cos_half  # miter join
+        out.append((x + nx * dist, y + ny * dist))
+    return out
+
+
+def trim_polyline(pts: list[Point], start: float, end: float) -> list[Point]:
+    """Cut `start` feet off the beginning and `end` feet off the end."""
+    total = polyline_length(pts)
+    if total <= start + end:
+        return list(pts)
+    return _cut(_cut(pts, start), end, from_end=True)
+
+
+def _cut(pts: list[Point], dist: float, from_end: bool = False) -> list[Point]:
+    seq = pts[::-1] if from_end else pts
+    remaining = dist
+    out = list(seq)
+    for i, (a, b) in enumerate(zip(seq, seq[1:], strict=False)):
+        seg = math.dist(a, b)
+        if seg > remaining:
+            t = remaining / seg
+            start = (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t)
+            out = [start, *seq[i + 1 :]]
+            break
+        remaining -= seg
+    return out[::-1] if from_end else out
+
+
+def compass_side(pts: list[Point]) -> str:
+    """Which side of the street ('N','E','S','W') a curb-on-the-right line is on."""
+    sx = sy = 0.0
+    for (x0, y0), (x1, y1) in zip(pts, pts[1:], strict=False):
+        sx, sy = sx + (y1 - y0), sy - (x1 - x0)  # right-hand normal, length-weighted
+    angle = math.degrees(math.atan2(sx, sy)) % 360  # compass bearing of the normal
+    return "NESW"[int(((angle + 45) % 360) // 90)]
+
+
+# ---------------------------------------------------------------------------
+# Street names
+# ---------------------------------------------------------------------------
+_SUFFIXES = {
+    "AVENUE": "Ave",
+    "STREET": "St",
+    "DRIVE": "Dr",
+    "PLACE": "Pl",
+    "BOULEVARD": "Blvd",
+    "ROAD": "Rd",
+    "PARKWAY": "Pkwy",
+    "LANE": "Ln",
+    "TERRACE": "Ter",
+    "COURT": "Ct",
+    "SQUARE": "Sq",
+    "PLAZA": "Plz",
+    "HIGHWAY": "Hwy",
+    "EXPRESSWAY": "Expy",
+}
+_DIRECTIONS = {"WEST": "W", "EAST": "E", "NORTH": "N", "SOUTH": "S"}
+
+
+def _ordinal(n: str) -> str:
+    v = int(n)
+    if 10 <= v % 100 <= 20:
+        return f"{v}th"
+    return f"{v}{({1: 'st', 2: 'nd', 3: 'rd'}).get(v % 10, 'th')}"
+
+
+def display_name(lion_street: str) -> str:
+    """LION street name to a short display name: 'WEST   86 STREET' -> 'W 86th St'."""
+    words = lion_street.split()
+    out = []
+    for i, w in enumerate(words):
+        nxt = words[i + 1] if i + 1 < len(words) else ""
+        if w.isdigit():
+            # Ordinal for numbered streets ('86 STREET'), not for e.g. 'ROUTE 9A'.
+            out.append(_ordinal(w) if nxt in _SUFFIXES or nxt == "" else w)
+        elif w in _DIRECTIONS and nxt.isdigit():  # 'WEST 86' but not 'WEST END'
+            out.append(_DIRECTIONS[w])
+        elif w in _SUFFIXES and i == len(words) - 1 and i > 0:
+            out.append(_SUFFIXES[w])
+        else:
+            out.append(w.capitalize() if w.isalpha() else w.title())
+    return " ".join(out)
+
+
+# ---------------------------------------------------------------------------
+# Chaining segments into block-faces
+# ---------------------------------------------------------------------------
+@dataclass
+class Segment:
+    """One LION center-line segment (fields from the 'lion' layer)."""
+
+    segment_id: str
+    street: str  # LION Street, e.g. 'WEST   86 STREET'
+    street_code: str  # LION StreetCode: borough digit + 5-digit DOF code
+    node_from: str
+    node_to: str
+    points: list[Point]  # From -> To, NY State Plane feet (EPSG:2263)
+    left_lo: int = 0  # FromLeft / ToLeft / FromRight / ToRight house numbers
+    left_hi: int = 0
+    right_lo: int = 0
+    right_hi: int = 0
+    width_ft: float | None = None  # StreetWidth_Min
+    parking_lanes: int | None = None  # Number_Park_Lanes
+    parkable: bool = True  # False for highways, ramps, park drives: no curb parking
+
+
+@dataclass
+class _Edge:
+    """One side of a segment, oriented so the curb is on the right."""
+
+    seg: Segment
+    lr: str  # 'L' or 'R' side in LION terms
+    start: str
+    end: str
+    points: list[Point]
+    houses: tuple[int, int]
+
+
+@dataclass
+class Blockface:
+    blockface_id: str
+    boro: int
+    street_code: int
+    street: str
+    side: str
+    from_street: str | None
+    to_street: str | None
+    from_street_codes: list[int]
+    to_street_codes: list[int]
+    low_house: int | None
+    high_house: int | None
+    parking_lanes: int | None
+    length_ft: float
+    segment_ids: list[str]
+    centerline: list[Point]  # curb on the right, EPSG:2263
+    curb: list[Point] = field(default_factory=list)  # offset and trimmed, EPSG:2263
+
+
+def _edges(seg: Segment) -> list[_Edge]:
+    # Walking From -> To, LION's right side is on the right; walking back, the left is.
+    return [
+        _Edge(seg, "R", seg.node_from, seg.node_to, seg.points, (seg.right_lo, seg.right_hi)),
+        _Edge(seg, "L", seg.node_to, seg.node_from, seg.points[::-1], (seg.left_lo, seg.left_hi)),
+    ]
+
+
+def build_blockfaces(segments: list[Segment]) -> list[Blockface]:
+    """Chain center-line segments into block-faces (see module docstring)."""
+    # TODO(follow-up): where LION's center line forks (Broadway at W 72nd-74th and W 107th
+    # Sts), the fork node ends the chain, leaving a few short dead-end pieces (6 on the
+    # UWS). Check in G2 whether tickets land on them; if so, merge them into neighbors.
+    segments = sorted(segments, key=lambda s: s.segment_id)
+    node_codes: dict[str, set[str]] = defaultdict(set)
+    degree: dict[tuple[str, str], int] = defaultdict(int)
+    names: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+    for s in segments:
+        names[s.street_code][s.street] += 1
+        for n in (s.node_from, s.node_to):
+            node_codes[n].add(s.street_code)
+            degree[(s.street_code, n)] += 1
+
+    def street_name(code: str) -> str:
+        counts = names[code]
+        return display_name(max(sorted(counts), key=lambda k: counts[k]))
+
+    def is_break(code: str, node: str) -> bool:
+        return len(node_codes[node]) > 1 or degree[(code, node)] != 2
+
+    out_edges: dict[tuple[str, str], list[_Edge]] = defaultdict(list)
+    all_edges: list[_Edge] = []
+    for s in segments:
+        if not s.parkable:
+            continue
+        for e in _edges(s):
+            out_edges[(s.street_code, e.start)].append(e)
+            all_edges.append(e)
+
+    used: set[tuple[str, str]] = set()
+
+    def walk(first: _Edge) -> list[_Edge]:
+        chain = [first]
+        used.add((first.seg.segment_id, first.lr))
+        code = first.seg.street_code
+        while not is_break(code, chain[-1].end):
+            nxt = [
+                e
+                for e in out_edges[(code, chain[-1].end)]
+                if e.seg is not chain[-1].seg and (e.seg.segment_id, e.lr) not in used
+            ]
+            if not nxt:
+                break
+            chain.append(nxt[0])
+            used.add((nxt[0].seg.segment_id, nxt[0].lr))
+        return chain
+
+    chains = []
+    # Chains that start at an intersection or dead end first; what's left are loops
+    # with no intersection on them (e.g. a circular drive).
+    for e in all_edges:
+        if (e.seg.segment_id, e.lr) not in used and is_break(e.seg.street_code, e.start):
+            chains.append(walk(e))
+    for e in all_edges:
+        if (e.seg.segment_id, e.lr) not in used:
+            chains.append(walk(e))
+
+    def cross(code: str, node: str) -> tuple[str | None, list[int]]:
+        others = sorted(node_codes[node] - {code})
+        label = " & ".join(street_name(c) for c in others[:2]) or None
+        return label, [int(c[1:]) for c in others if c[1:].isdigit()]
+
+    result = []
+    for chain in chains:
+        first = chain[0]
+        code = first.seg.street_code
+        pts: list[Point] = []
+        for e in chain:
+            pts.extend(e.points if not pts else e.points[1:])
+        houses = [h for e in chain for h in e.houses if h]
+        lanes = [e.seg.parking_lanes for e in chain if e.seg.parking_lanes is not None]
+        from_name, from_codes = cross(code, first.start)
+        to_name, to_codes = cross(code, chain[-1].end)
+        result.append(
+            Blockface(
+                blockface_id=f"{first.seg.segment_id}{first.lr}",
+                boro=int(code[0]),
+                street_code=int(code[1:]),
+                street=street_name(code),
+                side=compass_side(pts),
+                from_street=from_name,
+                to_street=to_name,
+                from_street_codes=from_codes,
+                to_street_codes=to_codes,
+                low_house=min(houses) if houses else None,
+                high_house=max(houses) if houses else None,
+                parking_lanes=max(lanes) if lanes else None,
+                length_ft=polyline_length(pts),
+                segment_ids=[e.seg.segment_id for e in chain],
+                centerline=pts,
+            )
+        )
+        widths = [e.seg.width_ft for e in chain if e.seg.width_ft]
+        width = max(widths) if widths else DEFAULT_STREET_WIDTH_FT
+        offset = min(max(width / 2, MIN_OFFSET_FT), MAX_OFFSET_FT)
+        trim = min(offset, result[-1].length_ft * 0.2)
+        result[-1].curb = trim_polyline(offset_polyline(pts, offset), trim, trim)
+    return result
+
+
+# ---------------------------------------------------------------------------
+# Reading LION and writing the output
+# ---------------------------------------------------------------------------
+def _connect() -> duckdb.DuckDBPyConnection:
+    con = duckdb.connect()
+    con.sql("install spatial; load spatial")
+    return con
+
+
+def _precinct_bbox_2263(
+    con: duckdb.DuckDBPyConnection, precincts: tuple[int, ...], margin_ft: float = 2000
+) -> tuple[float, float, float, float]:
+    """Bounding box of the chosen precincts in NY State Plane feet, plus a margin."""
+    plist = ", ".join(str(p) for p in precincts)
+    x0, y0, x1, y1 = con.sql(
+        f"""
+        with g as (
+            select st_transform(geom, 'EPSG:4326', 'EPSG:2263', always_xy := true) as geom
+            from st_read('{PRECINCTS_FILE.as_posix()}')
+            where precinct::int in ({plist})
+        )
+        select min(st_xmin(geom)), min(st_ymin(geom)), max(st_xmax(geom)), max(st_ymax(geom))
+        from g
+        """
+    ).fetchall()[0]
+    return (x0 - margin_ft, y0 - margin_ft, x1 + margin_ft, y1 + margin_ft)
+
+
+def read_segments(
+    con: duckdb.DuckDBPyConnection,
+    gdb: Path,
+    bbox: tuple[float, float, float, float] | None = None,
+) -> list[Segment]:
+    """Street center-line segments from LION, one row per SegmentID."""
+    where = ""
+    if bbox:
+        x0, y0, x1, y1 = bbox
+        where = (
+            f"and least(XFrom, XTo) <= {x1} and greatest(XFrom, XTo) >= {x0} "
+            f"and least(YFrom, YTo) <= {y1} and greatest(YFrom, YTo) >= {y0}"
+        )
+    ft = ", ".join(f"'{t}'" for t in STREET_FEATURE_TYPES)
+    rb = ", ".join(f"'{t}'" for t in CENTERLINE_LAYERS)
+    nonroad = ", ".join(f"'{t}'" for t in NON_ROAD_TYPES)
+    curb = ", ".join(f"'{t}'" for t in CURB_ROAD_TYPES)
+    nonped = ", ".join(f"'{t}'" for t in NO_CURB_NONPED)
+    # keep_wkb: LION has curved geometries DuckDB can't parse; wkb_to_points handles them.
+    # A segment can appear several times (extra rows for special addresses); prefer the
+    # row without a SpecAddr flag.
+    rows = con.sql(
+        f"""
+        select distinct on (SegmentID)
+            SegmentID, Street, StreetCode, NodeIDFrom, NodeIDTo, SHAPE,
+            FromLeft, ToLeft, FromRight, ToRight, StreetWidth_Min,
+            try_cast(trim(Number_Park_Lanes) as integer),
+            trim(RW_TYPE) in ({curb}) and NonPed not in ({nonped})
+        from st_read('{gdb.as_posix()}', layer='lion', keep_wkb=true)
+        where FeatureTyp in ({ft}) and RB_Layer in ({rb}) and trim(RW_TYPE) not in ({nonroad})
+            and trim(StreetCode) <> '' and SHAPE is not null {where}
+        order by SegmentID, trim(SpecAddr) <> '', OBJECTID
+        """
+    ).fetchall()
+    segments = []
+    for r in rows:
+        pts = wkb_to_points(bytes(r[5]))
+        if len(pts) < 2:
+            continue
+        lo_l, hi_l, lo_r, hi_r = (int(v or 0) for v in r[6:10])
+        segments.append(
+            Segment(
+                segment_id=r[0].strip(),
+                street=" ".join(r[1].split()),
+                street_code=r[2].strip(),
+                node_from=r[3].strip(),
+                node_to=r[4].strip(),
+                points=pts,
+                left_lo=min(lo_l, hi_l),
+                left_hi=max(lo_l, hi_l),
+                right_lo=min(lo_r, hi_r),
+                right_hi=max(lo_r, hi_r),
+                width_ft=r[10],
+                parking_lanes=r[11],
+                parkable=bool(r[12]),
+            )
+        )
+    return segments
+
+
+def _wkt(pts: list[Point]) -> str:
+    return "LINESTRING(" + ", ".join(f"{x:.2f} {y:.2f}" for x, y in pts) + ")"
+
+
+def build(
+    precincts: tuple[int, ...] | None = config.PILOT_PRECINCTS,
+    release: str = LION_RELEASE,
+    out_dir: Path = OUT_DIR,
+) -> Path:
+    """Build block-faces for the given precincts (None: citywide). Returns the Parquet path."""
+    gdb = download_lion(release)
+    download_precincts()
+    con = _connect()
+    bbox = _precinct_bbox_2263(con, precincts) if precincts else None
+    segments = read_segments(con, gdb, bbox)
+    print(f"  {len(segments):,} LION street segments", flush=True)
+    blockfaces = build_blockfaces(segments)
+    print(f"  {len(blockfaces):,} block-faces before the precinct filter", flush=True)
+
+    con.sql(
+        "create table bf (blockface_id varchar, boro smallint, street_code integer, "
+        "street varchar, side varchar, from_street varchar, to_street varchar, "
+        "from_street_codes integer[], to_street_codes integer[], low_house integer, "
+        "high_house integer, parking_lanes smallint, length_ft double, "
+        "segment_ids varchar[], wkt varchar)"
+    )
+    con.executemany(
+        "insert into bf values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [
+            (
+                b.blockface_id,
+                b.boro,
+                b.street_code,
+                b.street,
+                b.side,
+                b.from_street,
+                b.to_street,
+                b.from_street_codes,
+                b.to_street_codes,
+                b.low_house,
+                b.high_house,
+                b.parking_lanes,
+                round(b.length_ft, 1),
+                b.segment_ids,
+                _wkt(b.curb),
+            )
+            for b in blockfaces
+        ],
+    )
+    pfilter = f"where precinct in ({', '.join(str(p) for p in precincts)})" if precincts else ""
+    con.sql(
+        f"""
+        create table result as
+        with g as (
+            select * exclude (wkt),
+                st_transform(st_geomfromtext(wkt), 'EPSG:2263', 'EPSG:4326',
+                             always_xy := true) as geometry
+            from bf
+        ),
+        p as (
+            select precinct::smallint as precinct, geom
+            from st_read('{PRECINCTS_FILE.as_posix()}')
+        )
+        select {", ".join(BLOCKFACE_COLUMNS)}
+        from (
+            select g.*, p.precinct
+            from g left join p
+                on st_intersects(p.geom, st_lineinterpolatepoint(g.geometry, 0.5))
+            qualify row_number() over (partition by g.blockface_id order by p.precinct) = 1
+        )
+        {pfilter}
+        order by blockface_id
+        """
+    )
+    out_dir.mkdir(parents=True, exist_ok=True)
+    parquet = out_dir / "blockfaces.parquet"
+    con.sql(f"copy result to '{parquet.as_posix()}' (format parquet, compression zstd)")
+    _write_geojson(con, out_dir / "blockfaces.geojson")
+    return parquet
+
+
+def _write_geojson(con: duckdb.DuckDBPyConnection, path: Path) -> None:
+    rel = con.sql("select * exclude (geometry), st_asgeojson(geometry) as gj from result")
+    cols = rel.columns
+    features = []
+    for row in rel.fetchall():
+        props = dict(zip(cols, row, strict=True))
+        geom = json.loads(props.pop("gj"))
+        geom["coordinates"] = [[round(x, 6), round(y, 6)] for x, y in geom["coordinates"]]
+        features.append({"type": "Feature", "properties": props, "geometry": geom})
+    path.write_text(json.dumps({"type": "FeatureCollection", "features": features}))
+
+
+def summarize(parquet: Path) -> None:
+    con = _connect()
+    t = f"read_parquet('{parquet.as_posix()}')"
+    n, streets, no_house, no_cross, km = con.sql(
+        f"""
+        select count(*), count(distinct street_code),
+            count(*) filter (where low_house is null),
+            count(*) filter (where len(from_street_codes) = 0 or len(to_street_codes) = 0),
+            sum(length_ft) * 0.0003048
+        from {t}
+        """
+    ).fetchall()[0]
+    print(f"  {n:,} block-faces on {streets} streets, {km:.0f} km of curb")
+    print(f"  {no_house:,} without house numbers, {no_cross:,} with a dead end or no cross street")
+    for row in con.sql(
+        f"select precinct, side, count(*) from {t} group by all order by all"
+    ).fetchall():
+        print(f"    precinct {row[0]} side {row[1]}: {row[2]:,}")
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument(
+        "--precincts",
+        nargs="*",
+        type=int,
+        default=list(config.PILOT_PRECINCTS),
+        help="NYPD precincts to keep (default: pilot area). Pass --precincts with no "
+        "values for citywide.",
+    )
+    parser.add_argument("--release", default=LION_RELEASE, help="LION release, e.g. 26d")
+    args = parser.parse_args(argv)
+    precincts = tuple(args.precincts) or None
+    print(f"Block-faces from LION {args.release} ({precincts or 'citywide'})")
+    parquet = build(precincts, args.release)
+    print(f"  wrote {parquet}")
+    summarize(parquet)
+
+
+if __name__ == "__main__":
+    main()
