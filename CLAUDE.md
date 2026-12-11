@@ -29,6 +29,16 @@ Several agents may work on this repo at the same time. Each takes one task from 
 - **Final report:** the branch name, what was done, how it was verified, anything left over or blocked, and anything the user needs to decide.
 - Data downloads are slow (about 4.5 minutes per UWS year without an app token). Reuse what's in `data/raw/` and don't re-download.
 
+## Merging a task branch (main session, when the user says e.g. "merge task/d1")
+
+Worktrees started with `claude --worktree <name>` live under `.claude/worktrees/`. Check `git worktree list` and `git branch` for the exact branch name.
+
+1. Review `git log main..<branch>` and `git diff main...<branch>`. Check that it stayed in its task's folders, didn't change a contract silently, and didn't commit data or secrets.
+2. Merge into `main` with `git merge --no-ff <branch>`, then run lint, format check and tests for both `pipeline/` and `web/`. On conflicts, resolve them and explain the resolution to the user.
+3. Update PROJECT.md: mark the task done on the task board, move tasks whose dependencies are now met to **Ready**, and record any findings or decisions from the agent's report.
+4. Clean up: `git worktree remove <path>` and `git branch -d <branch>`.
+5. Give the user a short summary and suggest the next tasks to start.
+
 ## Layout
 
 - `pipeline/`: Python package `nycparking`, the offline data processing. Its virtual environment is at `pipeline/.venv`.
