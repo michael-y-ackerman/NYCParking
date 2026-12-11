@@ -1,0 +1,89 @@
+.search-ctrl {
+  width: min(360px, calc(100vw - 20px));
+  font-size: 15px;
+}
+
+.search-form {
+  display: flex;
+  background: #fff;
+  border-radius: 8px;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 25%);
+  overflow: hidden;
+}
+
+.search-input {
+  flex: 1;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 0;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+}
+
+.search-input:focus-visible {
+  outline: 2px solid #1f5fbf;
+  outline-offset: -2px;
+}
+
+.search-locate {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  padding: 0;
+  border: 0;
+  border-left: 1px solid #e3e3e3;
+  background: transparent;
+  color: #1f5fbf;
+  cursor: pointer;
+}
+
+.search-locate:hover {
+  background: #f2f5fa;
+}
+
+.search-locate:disabled {
+  color: #9aa7bb;
+  cursor: progress;
+}
+
+.search-locate:focus-visible {
+  outline: 2px solid #1f5fbf;
+  outline-offset: -2px;
+}
+
+.search-results {
+  margin: 4px 0 0;
+  padding: 4px 0;
+  list-style: none;
+  max-height: 50vh;
+  overflow-y: auto;
+  background: #fff;
+  border-radius: 8px;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 25%);
+}
+
+.search-result {
+  padding: 8px 12px;
+  cursor: pointer;
+}
+
+.search-result:hover,
+.search-result[aria-selected="true"] {
+  background: #eaf0fa;
+}
+
+.search-status {
+  margin-top: 4px;
+  padding: 8px 12px;
+  background: #fff;
+  border-radius: 8px;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 25%);
+  font-size: 14px;
+  color: #444;
+}
+
+/* The [hidden] attribute must win over the display rules above. */
+.search-ctrl [hidden] {
+  display: none;
+}
