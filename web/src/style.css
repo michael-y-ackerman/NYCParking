@@ -9,10 +9,13 @@
   background: #fff;
 }
 
+html,
 body {
   margin: 0;
+  height: 100%;
 }
 
-#app {
-  padding: 2rem;
+#map {
+  position: absolute;
+  inset: 0;
 }

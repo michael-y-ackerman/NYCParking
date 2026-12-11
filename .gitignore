@@ -21,3 +21,6 @@ web/dist/
 *.log
 .vscode/
 .idea/
+
+# Downloaded command-line tools (e.g. pmtiles.exe)
+tools/

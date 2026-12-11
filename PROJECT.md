@@ -70,7 +70,7 @@ A user picks a spot on the map (or uses their location), chooses "right now" or 
 
 - [x] Set up the codebase (docs, Python and web skeletons)
 - [ ] Connect GitHub: run `gh auth login`, add or create the private repo, push
-- [ ] Show the NYC-only basemap in the browser
+- [x] Show the NYC-only basemap in the browser (fonts and icons still load from Protomaps' public site; self-host before launch)
 - [ ] Find the ticket dataset IDs through the NYC Open Data catalog
 - [ ] Download a UWS sample (precincts 20 and 24, one recent and one older year) to Parquet
 - [ ] Profile the data and record findings here
