@@ -94,3 +94,21 @@ BLOCKFACE_COLUMNS: dict[str, str] = {
     "segment_ids": "VARCHAR[]",  # LION SegmentIDs, in order
     "geometry": "GEOMETRY",  # LineString along the curb, WGS84 (lon/lat)
 }
+
+# ---------------------------------------------------------------------------
+# 4. Ticket matches: data/processed/matches/fy=YYYY/matches.parquet
+#    Written by `python -m nycparking.match`. Read by the risk model (M1), joined to
+#    the clean tickets on summons_number. One row per clean ticket, matched or not.
+# ---------------------------------------------------------------------------
+MATCH_COLUMNS: dict[str, str] = {
+    # name: DuckDB type
+    "summons_number": "VARCHAR",
+    "fiscal_year": "SMALLINT",
+    "blockface_id": "VARCHAR",  # BLOCKFACE_COLUMNS.blockface_id; NULL if unmatched
+    # How the block-face was found: 'house' (house number in a block-face's range),
+    # 'cross_streets' (street + both cross-street codes, side from odd/even),
+    # 'intersection' ("25ft N/of W 60th St" tickets), 'intersection_nearby' (the same,
+    # placed by distance on the map when LION's ends don't name the cross street).
+    # NULL if unmatched.
+    "match_method": "VARCHAR",
+}

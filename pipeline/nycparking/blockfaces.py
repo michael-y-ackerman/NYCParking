@@ -599,7 +599,17 @@ def build(
             for b in blockfaces
         ],
     )
-    pfilter = f"where precinct in ({', '.join(str(p) for p in precincts)})" if precincts else ""
+    # Keep both sides of every block with at least one side in the chosen precincts.
+    # Precinct lines run down the middle of streets, so on a boundary street (Central
+    # Park West, W 59th St, W 110th St) the far side's curb is in the next precinct,
+    # but tickets there are still filed under the pilot precincts.
+    pfilter = ""
+    if precincts:
+        plist = ", ".join(str(p) for p in precincts)
+        pfilter = f"""
+        qualify bool_or(precinct in ({plist}))
+            over (partition by list_sort(segment_ids))
+        """
     con.sql(
         f"""
         create table result as
