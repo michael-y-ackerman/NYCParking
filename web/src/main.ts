@@ -3,6 +3,8 @@ import { addProtocol, Map as MapLibreMap, setWorkerUrl } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import { Protocol } from "pmtiles";
+import { addRiskLayer } from "./layers/riskLayer";
+import { hourOfWeek } from "./risk";
 import "./style.css";
 
 // Upper West Side, our pilot area.
@@ -31,7 +33,7 @@ setWorkerUrl(maplibreWorkerUrl);
 const protocol = new Protocol();
 addProtocol("pmtiles", protocol.tile);
 
-new MapLibreMap({
+const map = new MapLibreMap({
   container: "map",
   center: UWS_CENTER,
   zoom: 14.5,
@@ -52,3 +54,6 @@ new MapLibreMap({
     layers: layers("protomaps", namedFlavor("light"), { lang: "en" }),
   },
 });
+
+// Risk colors for the current NYC hour. The time controls (W2) will call setRiskHour.
+map.on("load", () => addRiskLayer(map, hourOfWeek(new Date())));

@@ -81,7 +81,7 @@ Rebuild with `python -m nycparking.blockfaces` (about 10 seconds). Sources: NYC 
 | Code quality | Ruff (Python), ESLint + Prettier (TypeScript), pytest, Vitest |
 | Launch must-haves | Estimate disclaimer, OpenStreetMap + NYC Open Data credits, short privacy note |
 
-**Later:** custom domain, scheduled data refresh (GitHub Actions), DOT sign rules ("legal here until 11am"), Cloudflare Web Analytics, Sentry error tracking, React or Svelte, installable phone app (PWA), Cloudflare Workers and D1 (only if we need server logic or user accounts), notifications, citywide coverage, SEO, accessibility audit, translations.
+**Later (nice to have):** custom domain, scheduled data refresh (GitHub Actions), DOT sign rules ("legal here until 11am"), Cloudflare Web Analytics, Sentry error tracking, React or Svelte, installable phone app (PWA), Cloudflare Workers and D1 (only if we need server logic or user accounts), notifications, citywide coverage, SEO, accessibility audit, translations.
 
 **Not planned:** payments, a traditional server or database.
 
@@ -103,11 +103,14 @@ Rebuild with `python -m nycparking.blockfaces` (about 10 seconds). Sources: NYC 
 - [x] Find the ticket dataset IDs (all fiscal years 2014–2027, in `config.py`)
 - [x] Download a UWS sample (FY2016 and FY2026) and profile it (findings above)
 - [x] Set up for parallel agents: data contracts (`schema.py`, `risk.ts`), fake risk sample, agent rules in CLAUDE.md, command permissions (`.claude/settings.json`)
-- [ ] Connect GitHub: run `gh auth login`, add or create the private repo, push *(you)*
+- [ ] Connect GitHub: run `gh auth login`, add or create the private repo, push *(you)*. **P1 · MVP** (X1 and X2 wait on it)
 
 ### Task board
 
 Each task is sized for one agent. **Ready** tasks can run at the same time. They touch different folders and build against the contracts.
+
+**Priority:** P1 = on the critical path, do first. P2 = needed, but nothing waits on it. P3 = later.
+**Scope:** MVP = needed before the Upper West Side launch. Nice = nice to have, the launch can go without it.
 
 **Running agents**
 1. For each task, open a terminal and run:
@@ -116,25 +119,30 @@ Each task is sized for one agent. **Ready** tasks can run at the same time. They
 2. Tell it: *"Do task D1 from the task board."* It already knows the rules from CLAUDE.md.
 3. When it finishes, it reports a branch name. In a main session (plain `claude` in the project folder), say *"merge task/d1"*. Merge one at a time. The main session reviews, merges, updates this board, and suggests what's next.
 
-**Suggested first wave:** D1, G1, W1, W4. All four are independent. D1 and G1 are done.
+**Suggested first wave:** D1, G1, W1, W4. All four are independent; D1, G1 and W1 are done. After that, start Ready tasks by priority, P1 first.
 
-| ID | Task | Status | Depends on | Touches |
-|---|---|---|---|---|
-| D1 | **Clean tickets:** turn raw downloads into the clean-ticket format in `schema.py` (merge renamed columns, parse times like `0914A`, drop bad dates, normalize county and street names). Test on FY2016 and FY2026. | **Done** (run `python -m nycparking.clean`; drops about 1.9% of rows, nearly all outside the fiscal year) | – | `pipeline/nycparking/clean.py`, tests |
-| D2 | **Download all UWS years** FY2014–FY2027 with `fetch.py` (about an hour without an app token). | Ready (faster after you add the app token) | – | `data/raw/` only |
-| G1 | **Block-faces from LION:** download NYC's LION street map, build UWS block-face lines (ID, street, cross streets, side, address ranges, street codes). Uses the DuckDB spatial extension. | **Done** (contract 3 in `schema.py`) | – | `pipeline/nycparking/blockfaces.py`, tests |
-| G2 | **Match tickets to block-faces:** by DOF street codes + house-number ranges (LION has both; G1 measured ~95% on codes alone, so Geosupport is likely unnecessary, fallback only). About 15% of tickets have `front_or_opposite = 'I'`: no house number, only N/S/E/W and an offset from a cross street in `intersecting_street` ("20ft E/of Broadway"). Place these separately. Also check the short dead-end block-faces at Broadway forks (see Open issues). Report the match rate. | **Ready** | D1 ✓, G1 ✓ | `pipeline/nycparking/match.py`, tests |
-| M1 | **Risk model v0:** group tickets into agent visits, estimate hourly visit chance per block-face (recent data weighted more, thin data pulled toward street/area averages), set confidence. Output in the risk contract format. | Waiting | G2 | `pipeline/nycparking/model.py`, tests |
-| M2 | **Risk map tiles:** convert risk output to PMTiles with tippecanoe in Docker (source layer `blockfaces`). Can be built now against the fake sample. | Ready | – | `pipeline/nycparking/tiles.py` |
-| W1 | **Risk layer:** draw block-faces on the map colored by risk for the selected hour, from the fake sample. | Ready | – | `web/src/layers/`, small wiring in `main.ts` |
-| W2 | **Time controls:** "right now" vs. a chosen day and time, plus how long you're staying. | Ready | – | `web/src/ui/time/`, small wiring in `main.ts` |
-| W3 | **Spot panel:** tap a block-face to see % chance + confidence, and a chart of how it changes over the next hours. | Ready (easier after W1) | – | `web/src/ui/panel/` |
-| W4 | **Search and location:** address search box (NYC GeoSearch) and "use my location". | Ready | – | `web/src/ui/search/` |
-| W5 | **Trust text:** disclaimer, data and map credits, short privacy note. | Ready | – | `web/src/ui/about/` |
-| X1 | **Deploy:** Cloudflare Pages for the site, R2 for map files. | Blocked: needs your Cloudflare account | GitHub | config only |
-| X2 | **Data in the cloud:** store raw and processed Parquet in R2 (DuckDB reads it from there directly) and run the pipeline on a schedule in GitHub Actions, so no data has to live on a PC. Citywide, all years is roughly 3 GB. | Blocked: needs GitHub + Cloudflare | X1 | `pipeline/` config, `.github/workflows/` |
+| ID | Task | Priority | Scope | Status | Depends on | Touches |
+|---|---|---|---|---|---|---|
+| D1 | **Clean tickets:** turn raw downloads into the clean-ticket format in `schema.py` (merge renamed columns, parse times like `0914A`, drop bad dates, normalize county and street names). Test on FY2016 and FY2026. | P1 | MVP | **Done** (run `python -m nycparking.clean`; drops about 1.9% of rows, nearly all outside the fiscal year) | – | `pipeline/nycparking/clean.py`, tests |
+| D2 | **Download all UWS years** FY2014–FY2027 with `fetch.py` (about an hour without an app token). | P1 | MVP | Ready (faster after you add the app token) | – | `data/raw/` only |
+| G1 | **Block-faces from LION:** download NYC's LION street map, build UWS block-face lines (ID, street, cross streets, side, address ranges, street codes). Uses the DuckDB spatial extension. | P1 | MVP | **Done** (contract 3 in `schema.py`) | – | `pipeline/nycparking/blockfaces.py`, tests |
+| G2 | **Match tickets to block-faces:** by DOF street codes + house-number ranges (LION has both; G1 measured ~95% on codes alone, so Geosupport is likely unnecessary, fallback only). About 15% of tickets have `front_or_opposite = 'I'`: no house number, only N/S/E/W and an offset from a cross street in `intersecting_street` ("20ft E/of Broadway"). Place these separately. Also check the short dead-end block-faces at Broadway forks (see Open issues). Report the match rate. | P1 | MVP | In progress (`task/g2`) | D1 ✓, G1 ✓ | `pipeline/nycparking/match.py`, tests |
+| M1 | **Risk model v0:** group tickets into agent visits, estimate hourly visit chance per block-face (recent data weighted more, thin data pulled toward street/area averages), set confidence. Output in the risk contract format. | P1 | MVP | Waiting | G2 | `pipeline/nycparking/model.py`, tests |
+| M2 | **Risk map tiles:** convert risk output to PMTiles with tippecanoe in Docker (source layer `blockfaces`). Can be built now against the fake sample. | P1 | MVP | Ready | – | `pipeline/nycparking/tiles.py` |
+| W1 | **Risk layer:** draw block-faces on the map colored by risk for the selected hour, from the fake sample. | P1 | MVP | **Done** (`web/src/layers/riskLayer.ts`; `setRiskHour()` recolors it) | – | `web/src/layers/`, small wiring in `main.ts` |
+| W2 | **Time controls:** "right now" vs. a chosen day and time, plus how long you're staying. | P1 | MVP | Ready | – | `web/src/ui/time/`, small wiring in `main.ts` |
+| W3 | **Spot panel:** tap a block-face to see % chance + confidence, and a chart of how it changes over the next hours. Listen for clicks on the layer `RISK_LAYER_ID` from `web/src/layers/riskLayer.ts`. | P1 | MVP | Ready | – | `web/src/ui/panel/` |
+| W4 | **Search and location:** address search box (NYC GeoSearch) and "use my location". | P2 | MVP | Ready | – | `web/src/ui/search/` |
+| W5 | **Trust text:** disclaimer, data and map credits, short privacy note. | P2 | MVP | Ready | – | `web/src/ui/about/` |
+| X1 | **Deploy:** Cloudflare Pages for the site, R2 for map files. | P1 | MVP | Blocked: needs your Cloudflare account | GitHub | config only |
+| X2 | **Data in the cloud:** store raw and processed Parquet in R2 (DuckDB reads it from there directly) and run the pipeline on a schedule in GitHub Actions, so no data has to live on a PC. Citywide, all years is roughly 3 GB. | P3 | Nice | Blocked: needs GitHub + Cloudflare | X1 | `pipeline/` config, `.github/workflows/` |
+| W6 | **Risk legend:** a small key explaining the risk colors (use `RISK_COLOR_STOPS` from `web/src/layers/riskLayer.ts`) and that fainter lines mean less confidence. Without it the colors mean nothing to a user. | P2 | MVP | Ready | W1 ✓ | `web/src/ui/legend/`, small wiring in `main.ts` |
+| W7 | **Real risk tiles on the map:** switch the risk layer from the fake GeoJSON sample to the PMTiles from M2 (vector source, source layer `blockfaces`; dev serves `data/tiles` at `/tiles/*`, production uses R2). A few lines in `addRiskLayer`. The fake sample's lines sit slightly off the real streets; the real LION block-faces (G1) fix that, so check alignment here. | P1 | MVP | Waiting | W1 ✓, M1, M2 | `web/src/layers/` |
+| X3 | **Line endings:** add a `.gitattributes` with `* text=auto eol=lf` and renormalize. On Windows, Git checks files out with CRLF while Prettier wants LF, so `npm run format:check` fails on untouched files (e.g. `vite.config.ts`) for every agent. Small enough for the main session to do directly. | P1 | MVP | Ready | – | `.gitattributes` |
 
 **Things only you can do:** `gh auth login` (GitHub), NYC Open Data app token in `.env` (speeds up D2), Cloudflare account (X1). Install Geosupport only if G2 reports a low match rate.
+
+**Things for you to decide:** the risk color scale (P2, before W6). W1 uses green → orange → dark red, which is intuitive and gets darker as risk rises, so it partly works for red-green color blindness. The fully color-blind-safe alternative is yellow → purple.
 
 ### Open issues
 
@@ -144,7 +152,7 @@ Deferred questions and checks to come back to. Each one says why it matters and 
 - [ ] **Short dead-end block-faces where LION's center line forks** (Broadway at W 72nd–74th and W 107th Sts, 6 pieces, plus one 19 ft "Bike Path" at W 79th St). G2: check whether tickets land on them; if so, merge them into their neighbors. (`TODO(follow-up)` in `blockfaces.py`.)
 - [ ] **Block-face IDs may change with a new LION release** (they're built from LION segment IDs). Before switching `LION_RELEASE`, compare old and new IDs. (`TODO(follow-up)` in `schema.py`.)
 
-**Map look (after the risk layer exists / post-MVP)**
-- [ ] Customize the basemap style: likely a muted theme (grayscale or soft light) with fewer place icons, so the risk colors stand out. Colors, labels, icons and fonts are all adjustable, and Maputnik is a visual editor for this.
-- [ ] Hide areas outside NYC (mostly New Jersey) with a mask that fades everything outside the city border.
-- [ ] Self-host the map fonts and icons (currently loaded from Protomaps' public site).
+**Map look (after the risk layer exists)**
+- [ ] Self-host the map fonts and icons (currently loaded from Protomaps' public site). **P2 · MVP** (do before launch)
+- [ ] Customize the basemap style: likely a muted theme (grayscale or soft light) with fewer place icons, so the risk colors stand out. The default style's green parks also compete with the green "low risk" lines. Colors, labels, icons and fonts are all adjustable, and Maputnik is a visual editor for this. **P2 · Nice**
+- [ ] Hide areas outside NYC (mostly New Jersey) with a mask that fades everything outside the city border. **P3 · Nice**

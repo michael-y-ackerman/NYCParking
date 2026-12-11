@@ -29,7 +29,7 @@ Several agents may work on this repo at the same time. Each takes one task from 
 - **Don't edit PROJECT.md or CLAUDE.md** in a task branch, since every agent would conflict there. Instead, write `notes/<task-id>.md` (e.g. `notes/D1.md`) and commit it on your branch. List anything PROJECT.md should gain: findings, decisions made or needed, stack changes, and the task board/roadmap update. Keep it short; whoever merges folds it into PROJECT.md and deletes it.
 - **Before finishing:** lint, format and tests pass for everything you touched. Commit on your branch with a clear message. Don't merge into `main` or push; the user merges.
 - **Follow-ups go in the notes file, not just the report.** End `notes/<task-id>.md` with a **Follow-ups** list: each open issue, finding for another task, or proposed contract change. Also leave a `TODO(follow-up):` comment at the relevant code, if there is one. This way nothing is lost if the chat is closed.
-- **Final report:** the branch name, what was done, how it was verified, anything left over or blocked, and anything the user needs to decide.
+- **Final report:** the branch name, what was done, how it was verified, anything left over or blocked, and anything the user needs to decide. Propose any new tasks in the task board's format, with a priority (P1–P3) and a scope (MVP or Nice).
 - Data downloads are slow (about 4.5 minutes per UWS year without an app token). Reuse what's in `data/raw/` and don't re-download.
 
 ## Merging a task branch (main session, when the user says e.g. "merge task/d1")
@@ -38,9 +38,9 @@ Worktrees started with `claude --worktree <name>` live under `.claude/worktrees/
 
 1. Review `git log main..<branch>` and `git diff main...<branch>`. Check that it stayed in its task's folders, didn't change a contract silently, and didn't commit data or secrets.
 2. Merge into `main` with `git merge --no-ff <branch>`, then run lint, format check and tests for both `pipeline/` and `web/`. On conflicts, resolve them and explain the resolution to the user.
-3. Update PROJECT.md: mark the task done on the task board, move tasks whose dependencies are now met to **Ready**, and fold in the branch's `notes/<task-id>.md` (and anything else from the agent's report). Copy every item under its **Follow-ups** into **Open issues** (or onto the task board), unless it was already resolved. Then `git rm` the notes file and commit.
+3. Update PROJECT.md: mark the task done on the task board, move tasks whose dependencies are now met to **Ready**, and fold in the branch's `notes/<task-id>.md` (and anything else from the agent's report). Add new tasks it proposes (with priority and scope; renumber if the ID is already taken) and copy every item under its **Follow-ups** into **Open issues** (or onto the task board), unless it was already resolved. Then `git rm` the notes file and commit.
 4. Clean up: `git worktree remove <path>` and `git branch -d <branch>`.
-5. Give the user a short summary and suggest the next tasks to start.
+5. Give the user a short summary and suggest the next tasks to start: Ready tasks, MVP before Nice, P1 first.
 
 ## Layout
 
