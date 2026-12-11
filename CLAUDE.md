@@ -12,7 +12,7 @@ The project's vision, decisions, stack and roadmap live in PROJECT.md, imported 
 - Point out tradeoffs and weak spots.
 - Explain things in plain language. The user is new to some of this tooling.
 - Treat the Decisions table in PROJECT.md as settled. Reopen a decision only with a new reason, and say what it is.
-- When something is decided or done, update PROJECT.md (decisions, stack, roadmap checkboxes) rather than creating new doc files. Docs are limited to three: PROJECT.md (owner), CLAUDE.md (Claude), README.md (visitors).
+- When something is decided or done, update PROJECT.md (decisions, stack, roadmap checkboxes) rather than creating new doc files. Docs are limited to three: PROJECT.md (owner), CLAUDE.md (Claude), README.md (visitors). The one exception is temporary `notes/<task-id>.md` files from parallel agents (see below), which are deleted once merged into PROJECT.md.
 - Secrets go in `.env` (gitignored). `.env.example` lists the variable names.
 - After finishing each task, give a short plain-English summary: what you did, what you changed, and anything I need to check or decide.
 
@@ -24,7 +24,7 @@ Several agents may work on this repo at the same time. Each takes one task from 
 - **Set up the worktree first.** `.venv` and `node_modules` aren't shared: run the Python and/or web setup commands below for the parts you touch. `data/` and `.env` are shared automatically. `config.DATA_DIR` and `web/vite.config.ts` resolve them from the main checkout.
 - **Stay inside your task's folders.** If you need a change elsewhere (another track's module, a shared file, a new dependency), stop and report it rather than making it.
 - **Contracts are the boundaries between tracks:** `pipeline/nycparking/schema.py` (clean tickets, risk output) and `web/src/risk.ts`. Build against them. Never change a contract inside an ordinary task; propose the change in your report.
-- **Don't edit PROJECT.md or CLAUDE.md** in a task branch, since every agent would conflict there. Put findings, decisions needed, and the suggested roadmap update in your final report. Whoever merges updates PROJECT.md.
+- **Don't edit PROJECT.md or CLAUDE.md** in a task branch, since every agent would conflict there. Instead, write `notes/<task-id>.md` (e.g. `notes/D1.md`) and commit it on your branch. List anything PROJECT.md should gain: findings, decisions made or needed, stack changes, and the task board/roadmap update. Keep it short; whoever merges folds it into PROJECT.md and deletes it.
 - **Before finishing:** lint, format and tests pass for everything you touched. Commit on your branch with a clear message. Don't merge into `main` or push; the user merges.
 - **Final report:** the branch name, what was done, how it was verified, anything left over or blocked, and anything the user needs to decide.
 - Data downloads are slow (about 4.5 minutes per UWS year without an app token). Reuse what's in `data/raw/` and don't re-download.
@@ -35,7 +35,7 @@ Worktrees started with `claude --worktree <name>` live under `.claude/worktrees/
 
 1. Review `git log main..<branch>` and `git diff main...<branch>`. Check that it stayed in its task's folders, didn't change a contract silently, and didn't commit data or secrets.
 2. Merge into `main` with `git merge --no-ff <branch>`, then run lint, format check and tests for both `pipeline/` and `web/`. On conflicts, resolve them and explain the resolution to the user.
-3. Update PROJECT.md: mark the task done on the task board, move tasks whose dependencies are now met to **Ready**, and record any findings or decisions from the agent's report.
+3. Update PROJECT.md: mark the task done on the task board, move tasks whose dependencies are now met to **Ready**, and fold in the branch's `notes/<task-id>.md` (and anything else from the agent's report). Then `git rm` the notes file and commit.
 4. Clean up: `git worktree remove <path>` and `git branch -d <branch>`.
 5. Give the user a short summary and suggest the next tasks to start.
 
