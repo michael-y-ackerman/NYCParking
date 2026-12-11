@@ -90,3 +90,41 @@ export function startViewPixel(
   const c = project(START_VIEW.lng, START_VIEW.lat);
   return { x: size.width / 2 + p.x - c.x, y: size.height / 2 + p.y - c.y };
 }
+
+/** A fake GeoSearch result: what the user types (a regex) and the place it returns. */
+export interface FakePlace {
+  match: RegExp;
+  /** The street address in capitals, as GeoSearch returns it ("1 PROSPECT PARK WEST"). */
+  name: string;
+  borough: string;
+  lng: number;
+  lat: number;
+}
+
+/**
+ * Like mockGeoSearch, but answers with the given places: each search text gets every place
+ * whose `match` it fits. The app lists a place as "<Name In Title Case>, <borough>".
+ */
+export async function mockGeoSearchPlaces(
+  page: Page,
+  places: FakePlace[],
+): Promise<void> {
+  await page.route("https://geosearch.planninglabs.nyc/**", async (route) => {
+    const text = new URL(route.request().url()).searchParams.get("text") ?? "";
+    const features = places
+      .filter((p) => p.match.test(text))
+      .map((p) => ({
+        type: "Feature",
+        geometry: { type: "Point", coordinates: [p.lng, p.lat] },
+        properties: {
+          name: p.name,
+          borough: p.borough,
+          label: `${p.name}, ${p.borough}, New York, NY, USA`,
+        },
+      }));
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({ type: "FeatureCollection", features }),
+    });
+  });
+}
