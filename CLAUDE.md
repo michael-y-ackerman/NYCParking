@@ -46,7 +46,7 @@ Worktrees started with `claude --worktree <name>` live under `.claude/worktrees/
 
 - `pipeline/`: Python package `nycparking`, the offline data processing. Its virtual environment is at `pipeline/.venv`.
   - `config.py`: paths, dataset IDs per fiscal year, pilot precincts. `schema.py`: data contracts.
-  - `fetch.py`: download tickets to `data/raw/fy=YYYY/tickets.parquet` (raw text columns, vehicle columns dropped). `profile.py`: summary stats. `sample_risk.py`: generates the fake risk sample.
+  - `fetch.py`: download tickets to `data/raw/fy=YYYY/tickets.parquet` (raw text columns, vehicle columns dropped). `clean.py`: raw → `data/processed/tickets/fy=YYYY/tickets.parquet` in the clean-ticket contract format. `profile.py`: summary stats. `sample_risk.py`: generates the fake risk sample.
 - `web/`: Vite + TypeScript + MapLibre app, deployed to Cloudflare Pages. `src/risk.ts` holds the risk contract types and the stay-risk calculation. `public/sample/risk-sample.geojson` is FAKE risk data in the contract's format, for building the UI before the real model exists.
 - `data/`: downloaded and generated data (gitignored, never committed). Read Parquet under `data/raw/fy=*` with `hive_partitioning=false`, or DuckDB adds an `fy` column from the folder name. `data/tiles/*.pmtiles` are map files; the Vite dev server serves them at `/tiles/*` (plugin in `web/vite.config.ts`). In production, `VITE_BASEMAP_URL` will point at R2.
 - `tools/`: downloaded command-line tools (gitignored), e.g. `tools/pmtiles/pmtiles.exe` from the go-pmtiles GitHub releases.
@@ -62,6 +62,7 @@ python -m venv .venv
 .venv/Scripts/pytest                      # all tests
 .venv/Scripts/pytest tests/test_x.py::name # one test
 .venv/Scripts/python -m nycparking.fetch 2026 2016   # download UWS tickets for those fiscal years
+.venv/Scripts/python -m nycparking.clean 2026 2016   # clean those years (no args: every downloaded year)
 .venv/Scripts/python -m nycparking.profile           # summarize what's downloaded
 .venv/Scripts/python -m nycparking.sample_risk       # regenerate the fake risk sample
 ```
