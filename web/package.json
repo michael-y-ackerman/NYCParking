@@ -10,10 +10,13 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run --passWithNoTests --dir src",
+    "e2e": "playwright test --grep-invert @screenshots",
+    "e2e:screenshots": "playwright test --grep @screenshots"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.66.0",
     "@types/node": "^26.6.12",
     "eslint": "^10.16.0",
     "eslint-config-prettier": "^10.2.0",
