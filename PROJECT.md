@@ -95,7 +95,14 @@ Rerun with `python -m nycparking.profile`. All dataset IDs are in `pipeline/nycp
 
 ### Task board
 
-Each task is sized for one agent. **Ready** tasks can run at the same time. They touch different folders and build against the contracts. To start one, open a Claude Code session and say e.g. *"Do task D1 from the task board."* (Agents follow the rules in CLAUDE.md: own worktree and branch, report back, you merge.)
+Each task is sized for one agent. **Ready** tasks can run at the same time. They touch different folders and build against the contracts.
+
+**Running agents**
+1. For each task, open a terminal and run:
+   `cd C:\Users\michael\projects\NYCParking`, then `claude --worktree task-d1` (use the task's ID).
+   If `--worktree` isn't available, just run `claude`; the agent will make its own worktree.
+2. Tell it: *"Do task D1 from the task board."* It already knows the rules from CLAUDE.md.
+3. When it finishes, it reports a branch name. In a main session (plain `claude` in the project folder), say *"merge task/d1"*. Merge one at a time. The main session reviews, merges, updates this board, and suggests what's next.
 
 **Suggested first wave:** D1, G1, W1, W4. All four are independent.
 
