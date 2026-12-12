@@ -32,6 +32,15 @@ How it works, in plain words:
 6. Confidence from how much evidence the block-face has: weighted visited hours per
    weighted year (see CONF_*). Curbs outside the pilot precincts are capped at low,
    because some of their tickets are filed under a precinct we don't download.
+
+Before step 1 (M4):
+- Days off. Days when street cleaning is suspended are left out of both the tickets
+  and the day counts, so every number describes an ordinary day: DOT's published
+  holidays (holidays.py) plus days the data shows a suspension (snow) or a gap.
+  See drop_days().
+- Block-only tickets. Street-cleaning tickets that name a block but not the side
+  (mostly Riverside Dr, from match.block_only) go to the curb whose own street-cleaning
+  tickets come at that hour of the week, when that is clear. See add_block_only().
 """
 
 import argparse
@@ -41,7 +50,7 @@ from pathlib import Path
 
 import duckdb
 
-from nycparking import config, schema
+from nycparking import config, holidays, schema
 
 TICKETS_DIR = config.PROCESSED_DIR / "tickets"
 MATCHES_DIR = config.PROCESSED_DIR / "matches"
@@ -59,10 +68,31 @@ P_MAX = 0.99  # never claim certainty
 CONF_MEDIUM = 15.0
 CONF_HIGH = 60.0
 DECIMALS = 3
+# Days off (drop_days). Street cleaning (violation code 21) runs on fixed weekdays; a
+# weekday whose cleaning tickets fall below SUSPEND_SHARE of that weekday's median (in
+# its fiscal year) had its cleaning suspended (snow, emergencies). Only weekdays whose
+# median is at least SUSPEND_MIN_MEDIAN area-wide are checked. A day with fewer than
+# GAP_SHARE of the weekday's median tickets of any kind is a gap in the data.
+STREET_CLEANING = 21
+SUSPEND_SHARE = 0.1
+SUSPEND_MIN_MEDIAN = 50
+GAP_SHARE = 0.1
+# Block-only tickets (add_block_only): a curb gets the ticket when it has at least
+# SIDE_SHARE of the block's weighted street-cleaning tickets within SIDE_WINDOW_H hours
+# of the ticket's hour of the week, and at least SIDE_MIN of them. A leave-one-day-out
+# check on tickets whose side is known put 98% of them on the right curb (notes/M4.md).
+SIDE_SHARE = 0.8
+SIDE_MIN = 5.0
+SIDE_WINDOW_H = 1
+
+
+def _block_only_files(years: list[int]) -> list[Path]:
+    return [MATCHES_DIR / f"fy={y}" / schema.BLOCK_ONLY_FILE for y in years]
 
 
 def load(con: duckdb.DuckDBPyConnection, years: list[int]) -> None:
-    """Tables `tk` (matched tickets), `days` (calendar days the data covers) and `bf`."""
+    """Tables `all_tk` (every ticket), `tk` (matched tickets), `blk` (block-only tickets,
+    one row per candidate curb), `days` (calendar days the data covers) and `bf`."""
     tickets = ", ".join(
         f"'{(TICKETS_DIR / f'fy={y}' / 'tickets.parquet').as_posix()}'" for y in years
     )
@@ -72,14 +102,31 @@ def load(con: duckdb.DuckDBPyConnection, years: list[int]) -> None:
     con.sql(
         f"""
         create or replace table all_tk as
-        select t.summons_number, t.fiscal_year, t.issued_at, t.issuer_code, m.blockface_id
+        select t.summons_number, t.fiscal_year, t.issued_at, t.issuer_code,
+            t.violation_code, m.blockface_id
         from read_parquet([{tickets}], hive_partitioning=false) t
         join read_parquet([{matches}], hive_partitioning=false) m using (summons_number)
         """
     )
-    # TODO(follow-up): tickets matched only to a block, not a side (~3,000 a year, mostly
-    # Riverside Dr street cleaning) are unmatched in matches.parquet and so left out here.
     con.sql("create or replace table tk as select * from all_tk where blockface_id is not null")
+    files = _block_only_files(years)
+    missing = [f for f in files if not f.exists()]
+    if missing:
+        print(f"no block-only tickets for {len(missing)} year(s): rerun nycparking.match")
+    present = ", ".join(f"'{f.as_posix()}'" for f in files if f.exists())
+    source = (
+        f"read_parquet([{present}], hive_partitioning=false)"
+        if present
+        else "(select null::varchar as summons_number, null::varchar as blockface_id limit 0)"
+    )
+    con.sql(
+        f"""
+        create or replace table blk as
+        select t.summons_number, t.fiscal_year, t.issued_at, t.issuer_code,
+            t.violation_code, b.blockface_id
+        from {source} b join all_tk t using (summons_number)
+        """
+    )
     # A fiscal year covers July 1 to June 30. The current year's dataset is still growing,
     # so it covers up to its newest ticket.
     con.sql(
@@ -104,38 +151,140 @@ def load(con: duckdb.DuckDBPyConnection, years: list[int]) -> None:
     )
 
 
-def estimate(con: duckdb.DuckDBPyConnection) -> None:
-    """From tables tk, days and bf, build `risk` (blockface_id, how, p) and `conf`.
-
-    tk: summons_number, issued_at, issuer_code, blockface_id (matched tickets only).
-    days: day (every calendar day the data covers). bf: blockface_id, street_code, precinct.
-    """
+def _macros(con: duckdb.DuckDBPyConnection) -> None:
     con.sql(
         f"""
         create or replace macro how(ts) as (isodow(ts) - 1) * 24 + hour(ts);
         create or replace macro day_weight(d) as
             pow(0.5, date_diff('day', d, (select max(day) from days))
                      / (365.25 * {HALF_LIFE_YEARS}));
+        """
+    )
 
+
+def drop_days(con: duckdb.DuckDBPyConnection) -> None:
+    """Remove days off from `days`; table `days_off` (day, reason) lists them.
+
+    Reads all_tk (issued_at, violation_code: every ticket, matched or not) and days.
+    Reasons: 'holiday' (holidays.py), 'suspended' (street cleaning missing on a cleaning
+    weekday, e.g. snow), 'gap' (hardly any tickets of any kind: the newest days of a
+    year still being filled in, or a blizzard).
+    """
+    # TODO(follow-up): holidays.py covers January 2015 - June 2016 and 2025-2026 (all of
+    # FY2016 and FY2026). Add DOT's lists for the years D2 brings in, or their holidays
+    # count as normal days (drop_days prints a warning).
+    con.sql("create or replace table hol (day date)")
+    con.executemany("insert into hol values (?)", [(d,) for d in holidays.HOLIDAYS])
+    con.sql(
+        f"""
+        create or replace table days_off as
+        with counts as (
+            select issued_at::date as day, count(*) as n_all,
+                count(*) filter (where violation_code = {STREET_CLEANING}) as n_clean
+            from all_tk group by 1
+        ),
+        d as (
+            select days.day, coalesce(n_all, 0) as n_all, coalesce(n_clean, 0) as n_clean,
+                days.day in (select day from hol) as holiday,
+                year(days.day) + (month(days.day) >= 7)::int as fy, isodow(days.day) as dow
+            from days left join counts using (day)
+        ),
+        med as (
+            select fy, dow, median(n_all) as med_all, median(n_clean) as med_clean
+            from d where not holiday group by all
+        )
+        select day,
+            case when holiday then 'holiday'
+                 when n_all < {GAP_SHARE} * med_all then 'gap'
+                 else 'suspended' end as reason
+        from d join med using (fy, dow)
+        where holiday
+            or n_all < {GAP_SHARE} * med_all
+            or (med_clean >= {SUSPEND_MIN_MEDIAN} and n_clean < {SUSPEND_SHARE} * med_clean);
+
+        delete from days where day in (select day from days_off);
+        """
+    )
+    unknown = sum(not holidays.covered(d) for (d,) in con.sql("select day from days").fetchall())
+    if unknown:
+        print(f"warning: holidays.py has no holiday list for {unknown} of the days")
+
+
+def add_block_only(con: duckdb.DuckDBPyConnection) -> None:
+    """Put street-cleaning tickets from `blk` on a curb and add them to `tk`.
+
+    Each curb's street-cleaning tickets (from tk, weighted by recency) within
+    SIDE_WINDOW_H hours of the ticket's hour of the week vote; a curb with at least
+    SIDE_SHARE of the votes, and at least SIDE_MIN of them, gets the ticket. Other
+    block-only tickets (any other violation, or no clear curb) stay out. Table
+    `blk_pick` keeps every street-cleaning ticket's vote for reporting.
+    """
+    # TODO(follow-up): block-only tickets for other violations (340 in FY2016, 104 in
+    # FY2026) stay out: their side can't be learned from a schedule.
+    _macros(con)
+    con.sql(
+        f"""
+        create or replace table side_prof as
+        select blockface_id, how(issued_at) as how, sum(day_weight(issued_at::date)) as n
+        from tk
+        where violation_code = {STREET_CLEANING} and issued_at::date in (select day from days)
+        group by all;
+
+        create or replace table blk_pick as
+        with votes as (
+            select b.summons_number, b.blockface_id, coalesce(sum(p.n), 0) as n
+            from blk b left join side_prof p
+                on p.blockface_id = b.blockface_id
+                and p.how between how(b.issued_at) - {SIDE_WINDOW_H}
+                              and how(b.issued_at) + {SIDE_WINDOW_H}
+            where b.violation_code = {STREET_CLEANING}
+            group by all
+        )
+        select summons_number, arg_max(blockface_id, n) as blockface_id,
+            sum(n) as votes, max(n) / nullif(sum(n), 0) as share,
+            sum(n) >= {SIDE_MIN} and max(n) >= {SIDE_SHARE} * sum(n) as picked
+        from votes group by 1;
+
+        insert into tk by name
+        select b.*, p.blockface_id
+        from blk_pick p
+        join (select distinct * exclude (blockface_id) from blk) b using (summons_number)
+        where p.picked;
+        """
+    )
+
+
+def estimate(con: duckdb.DuckDBPyConnection) -> None:
+    """From tables tk, days and bf, build `risk` (blockface_id, how, p) and `conf`.
+
+    tk: summons_number, issued_at, issuer_code, blockface_id (matched tickets only).
+    days: day (every calendar day the data covers). bf: blockface_id, street_code, precinct.
+    """
+    _macros(con)
+    con.sql(
+        f"""
         -- 1. Visits: same agent, same block-face, gaps of at most VISIT_GAP_MIN minutes.
         create or replace table visits as
+        -- Both windows order by summons_number too: tickets written in the same minute
+        -- must be in the same order in each, or a ticket can join an old visit.
         with ordered as (
-            select blockface_id, coalesce(issuer_code, '?') as agent, issued_at,
-                   lag(issued_at) over w as prev
+            select summons_number, blockface_id, coalesce(issuer_code, '?') as agent,
+                   issued_at, lag(issued_at) over w as prev
             from tk
-            window w as (partition by blockface_id, coalesce(issuer_code, '?') order by issued_at)
+            window w as (partition by blockface_id, coalesce(issuer_code, '?')
+                         order by issued_at, summons_number)
         ),
         numbered as (
             select *, sum(case when prev is null
                                or issued_at - prev > interval {VISIT_GAP_MIN} minute
                           then 1 else 0 end) over (
-                       partition by blockface_id, agent order by issued_at
+                       partition by blockface_id, agent order by issued_at, summons_number
                        rows unbounded preceding) as visit_no
             from ordered
         )
         select blockface_id, agent, visit_no, min(issued_at) as start_at,
                max(issued_at) as end_at, count(*) as tickets
-        from numbered group by all;
+        from numbered group by blockface_id, agent, visit_no;
 
         -- 2. Calendar hours with at least one visit, per block-face, with the day's weight.
         create or replace table visited as
@@ -152,7 +301,7 @@ def estimate(con: duckdb.DuckDBPyConnection) -> None:
         from visited group by all;
 
         -- Weighted weeks observed, per hour of the week (the same for every block-face).
-        -- TODO(follow-up): holidays (no meters, no street cleaning) count as normal days.
+        -- Days off (drop_days) are already out of `days`.
         create or replace table expo as
         select (isodow(day) - 1) * 24 + hr as how, sum(day_weight(day)) as w
         from days, range(24) t(hr) group by all;
@@ -243,6 +392,14 @@ def available_years() -> list[int]:
 
 
 def summarize(con: duckdb.DuckDBPyConnection) -> None:
+    for reason, n in con.sql(
+        "select reason, count(*) from days_off group by 1 order by 1"
+    ).fetchall():
+        print(f"days left out: {n} {reason}")
+    total, picked = con.sql(
+        "select count(*), count(*) filter (where picked) from blk_pick"
+    ).fetchall()[0]
+    print(f"block-only street-cleaning tickets: {picked:,} of {total:,} put on a curb")
     v, t = con.sql("select count(*), sum(tickets) from visits").fetchall()[0]
     print(f"{t:,} matched tickets -> {v:,} agent visits ({t / v:.2f} tickets per visit)")
     counts = Counter(c for (c,) in con.sql("select conf from conf").fetchall())
@@ -262,6 +419,8 @@ def main(argv: list[str] | None = None) -> None:
     print(f"fiscal years: {years}")
     con = duckdb.connect()
     load(con, years)
+    drop_days(con)
+    add_block_only(con)
     estimate(con)
     summarize(con)
     source = json.loads(BLOCKFACES_GEOJSON.read_text(encoding="utf-8"))

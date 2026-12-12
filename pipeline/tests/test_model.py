@@ -126,3 +126,77 @@ def test_features_follow_the_risk_contract(con):
         assert set(props) == fixed | hourly
         assert props["conf"] in (0, 1, 2)
         assert all(0 <= props[h] <= 1 for h in hourly)
+
+
+def test_visits_same_minute_tickets_stay_in_their_visit():
+    # Several tickets written in the same minute, months after the agent's first one:
+    # two visits, never one that spans the months between.
+    first = datetime(2024, 1, 8, 9, 0)
+    later = datetime(2024, 6, 3, 10, 0)
+    tickets = [("0", first, "A", "a")] + [(str(i), later, "A", "a") for i in range(1, 9)]
+    con = _con(tickets, [("a", 1, 20)])
+    rows = con.sql("select start_at, end_at, tickets from visits order by start_at").fetchall()
+    assert rows == [(first, first, 1), (later, later, 8)]
+
+
+def _all_tk(con, rows) -> None:
+    con.sql("create table all_tk (issued_at timestamp, violation_code smallint)")
+    con.executemany("insert into all_tk values (?, ?)", rows)
+
+
+def test_drop_days(monkeypatch):
+    holiday = START + timedelta(days=7 * 10 + 2)  # a Wednesday
+    suspended = START + timedelta(days=7 * 20)  # a Monday without street cleaning
+    gap = START + timedelta(days=7 * 30 + 1)  # a Tuesday without any tickets
+    monkeypatch.setattr(model.holidays, "HOLIDAYS", {holiday: ("Test Day", False)})
+    rows = []
+    for d in DAYS:
+        at = datetime.combine(d, datetime.min.time())
+        if d != gap:
+            rows += [(at + timedelta(hours=12), 40)] * 20
+        if d.isoweekday() == 1 and d != suspended:
+            rows += [(at + timedelta(hours=9), model.STREET_CLEANING)] * 60
+    con = duckdb.connect()
+    _all_tk(con, rows)
+    con.sql("create table days (day date)")
+    con.executemany("insert into days values (?)", [(d,) for d in DAYS])
+    model.drop_days(con)
+    off = dict(con.sql("select day, reason from days_off").fetchall())
+    assert off == {holiday: "holiday", suspended: "suspended", gap: "gap"}
+    assert con.sql("select count(*) from days").fetchall()[0][0] == len(DAYS) - 3
+
+
+def test_add_block_only():
+    con = duckdb.connect()
+    cols = (
+        "summons_number varchar, fiscal_year smallint, issued_at timestamp, "
+        "issuer_code varchar, violation_code smallint, blockface_id varchar"
+    )
+    con.sql(f"create table tk ({cols})")
+    con.sql(f"create table blk ({cols})")
+    con.sql("create table days (day date)")
+    con.executemany("insert into days values (?)", [(d,) for d in DAYS])
+    sc = model.STREET_CLEANING
+    # Street cleaning: north curb on Tuesdays 9am, south curb on Thursdays 9am.
+    known = []
+    for w in range(20):
+        tue = datetime.combine(DAYS[-6], datetime.min.time()) - timedelta(weeks=w)
+        known.append((f"n{w}", 2024, tue + timedelta(hours=9, minutes=15), "A", sc, "n"))
+        thu = tue + timedelta(days=2)
+        known.append((f"s{w}", 2024, thu + timedelta(hours=9, minutes=15), "A", sc, "s"))
+    con.executemany("insert into tk values (?, ?, ?, ?, ?, ?)", known)
+    tue = datetime.combine(DAYS[-6], datetime.min.time())
+    side_less = [
+        ("tue", tue + timedelta(hours=9, minutes=40), sc),  # north curb's cleaning hour
+        ("wed", tue + timedelta(days=1, hours=9, minutes=40), sc),  # nobody cleans: no vote
+        ("other", tue + timedelta(hours=9, minutes=40), 14),  # not street cleaning
+    ]
+    for summons, at, code in side_less:
+        for curb in ("n", "s"):
+            con.execute("insert into blk values (?, 2024, ?, 'B', ?, ?)", [summons, at, code, curb])
+    model.add_block_only(con)
+    added = con.sql(
+        "select summons_number, blockface_id from tk "
+        "where summons_number in ('tue', 'wed', 'other')"
+    ).fetchall()
+    assert added == [("tue", "n")]
