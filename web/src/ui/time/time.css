@@ -1,4 +1,4 @@
-/* Compact bar at the bottom-left: one row in "Now" mode, two in "Later" mode. */
+/* Compact bar under the search box (top-left): one row in "Now" mode, two in "Later". */
 .time-ctrl {
   width: min(360px, calc(100vw - 20px));
   padding: 6px;
@@ -72,12 +72,4 @@
 /* The [hidden] attribute must win over the display rules above. */
 .time-ctrl [hidden] {
   display: none;
-}
-
-/* On phones MapLibre puts its credits at the bottom-right, across the bar's width.
-   Sit just above them instead of covering them. */
-@media (max-width: 640px) {
-  .maplibregl-ctrl-bottom-left .time-ctrl.maplibregl-ctrl {
-    margin-bottom: 36px;
-  }
 }

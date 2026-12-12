@@ -100,12 +100,8 @@ test("choosing Later, then tapping, shows the later start", async ({
   await expect(context).toContainText("3 AM");
 });
 
-test("switching Now/Later updates the open panel", async ({ page }, info) => {
-  // TODO(follow-up): on phones the spot panel (a bottom sheet) covers the time bar, so the
-  // time can't be changed while the panel is open. Expected to fail on the phone project
-  // until that's fixed; Playwright then reports it as "unexpectedly passed": remove this line.
-  test.fail(info.project.name === "phone", "spot panel covers the time bar");
-
+// On phones the panel is a bottom sheet; the time bar sits at the top so it stays usable (W14).
+test("switching Now/Later updates the open panel", async ({ page }) => {
   await tapBlockFace(page);
   const context = panel(page).locator(".spot-context");
   await expect(context).toContainText("starting now");
@@ -126,11 +122,8 @@ test("switching Now/Later updates the open panel", async ({ page }, info) => {
   await expect(page.getByRole("combobox", { name: "Day" })).toBeHidden();
 });
 
-test("the use-my-location button can be tapped", async ({ page }, info) => {
-  // TODO(follow-up): on phones the About button sits on top of the search box's
-  // "use my location" button. Expected to fail on the phone project until that's fixed.
-  test.fail(info.project.name === "phone", "About button covers it");
-
+// On phones the About button used to sit on top of it (fixed in W14).
+test("the use-my-location button can be tapped", async ({ page }) => {
   // trial: check the button could be clicked (nothing on top of it) without clicking it,
   // so no location permission prompt is involved.
   await page
