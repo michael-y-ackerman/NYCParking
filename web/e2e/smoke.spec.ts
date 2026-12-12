@@ -1,6 +1,6 @@
 // Browser smoke test (task W10): the app loads, draws, and its main controls respond.
 // NYC GeoSearch is mocked (see helpers.ts). The basemap tiles come from data/tiles via the
-// dev server, and the map's fonts and icons still load from Protomaps' public site.
+// dev server. Nothing comes from outside, so the tests run offline.
 
 import { expect, test, type Page } from "@playwright/test";
 import {
@@ -18,15 +18,31 @@ const W79_AMS_COL = { lng: -73.976956, lat: 40.782477 };
 
 let errors: string[];
 let queries: string[];
+/** Requests to other sites, and map fonts or icons that failed to load (only warnings). */
+let problems: string[];
 
 test.beforeEach(async ({ page }) => {
   errors = collectErrors(page);
+  problems = [];
+  page.on("request", (req) => {
+    const url = new URL(req.url());
+    const mocked = url.hostname === "geosearch.planninglabs.nyc";
+    if (url.protocol.startsWith("http") && url.hostname !== "localhost") {
+      if (!mocked) problems.push(`outside request: ${url.href}`);
+    }
+  });
+  page.on("console", (msg) => {
+    if (/glyph range|could not be loaded/.test(msg.text())) {
+      problems.push(msg.text());
+    }
+  });
   queries = await mockGeoSearch(page);
   await openApp(page);
 });
 
 test.afterEach(() => {
   expect(errors, "console errors").toEqual([]);
+  expect(problems, "outside requests, missing fonts or icons").toEqual([]);
 });
 
 const panel = (page: Page) =>
