@@ -10,11 +10,16 @@ What cleaning does:
 - Merges columns renamed between years (e.g. violation_in_front_of_or_opposite).
 - Builds issued_at from issue_date + violation_time ("0914A" = 9:14 AM).
 - Drops rows with a missing or impossible date/time, or a date outside the fiscal year.
+  Exception: tickets dated up to EARLY_DAYS before July 1 are kept under their real date.
+  The city files most late-June tickets in the next year's dataset.
+- Drops such an early ticket if the previous year's raw file also has it, so a ticket
+  is never in two years. (Clean a year again if you download the year before it later.)
 - Normalizes county codes and street names; turns "0" codes into NULL.
 - Keeps one row per summons_number.
 """
 
 import argparse
+import datetime as dt
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,6 +33,10 @@ from nycparking import config, schema
 RENAMED: dict[str, tuple[str, ...]] = {
     "front_or_opposite": ("violation_in_front_of_or_opposite", "violation_in_front_of_or"),
 }
+
+# Tickets dated this many days before their file's fiscal year are kept. Most are from
+# the last week of June; much older dates are data-entry errors.
+EARLY_DAYS = 31
 
 # violation_county spellings seen across years -> borough code used in the contract.
 COUNTY_CODES: dict[str, str] = {
@@ -157,8 +166,10 @@ class CleanStats:
     bad_time: int
     bad_date: int
     outside_fy: int
+    in_previous_year: int  # early tickets the previous year's file also has
     duplicates: int
     clean_rows: int
+    early: int  # kept rows dated before the fiscal year
 
     def __str__(self) -> str:
         dropped = self.raw_rows - self.clean_rows
@@ -167,7 +178,9 @@ class CleanStats:
             f"(dropped {dropped:,} = {dropped / max(self.raw_rows, 1):.2%}: "
             f"{self.bad_time:,} bad/missing time, {self.bad_date:,} bad/missing date, "
             f"{self.outside_fy:,} outside the fiscal year, "
-            f"{self.duplicates:,} duplicate or missing ticket IDs)"
+            f"{self.in_previous_year:,} already in the previous year, "
+            f"{self.duplicates:,} duplicate or missing ticket IDs); "
+            f"{self.early:,} kept from before July 1"
         )
 
 
@@ -228,8 +241,18 @@ def _select_sql(raw_cols: set[str], fy: int) -> str:
     )
 
 
-def clean_file(con: duckdb.DuckDBPyConnection, raw_file: Path, out_file: Path, fy: int):
-    """Clean one fiscal year's raw file into out_file. Returns CleanStats."""
+def clean_file(
+    con: duckdb.DuckDBPyConnection,
+    raw_file: Path,
+    out_file: Path,
+    fy: int,
+    previous_raw_file: Path | None = None,
+):
+    """Clean one fiscal year's raw file into out_file. Returns CleanStats.
+
+    previous_raw_file is the raw file of fiscal year fy - 1, if downloaded: early tickets
+    it also has are left to that year.
+    """
     register_macros(con)
     src = f"read_parquet('{raw_file.as_posix()}', hive_partitioning=false)"
     con.sql(f"create or replace temp view raw as select * from {src}")
@@ -259,17 +282,31 @@ def clean_file(con: duckdb.DuckDBPyConnection, raw_file: Path, out_file: Path, f
         from raw
         """
     )
-    # TODO(follow-up): rows dated just before the fiscal year are dropped here, per the
-    # contract. They may be real tickets missing from the previous year's file. See
-    # "Open issues" in PROJECT.md.
-    fy_start, fy_end = f"{fy - 1}-07-01", f"{fy}-06-30"
+    fy_start, fy_end = dt.date(fy - 1, 7, 1), dt.date(fy, 6, 30)
+    first_day = fy_start - dt.timedelta(days=EARLY_DAYS)
+
+    con.execute("create or replace temp table previous_ids (summons_number varchar)")
+    if previous_raw_file:
+        con.sql(
+            f"""
+            insert into previous_ids
+            select trim(summons_number)
+            from read_parquet('{previous_raw_file.as_posix()}', hive_partitioning=false)
+            where nullif(trim(summons_number), '') is not null
+            """
+        )
+    in_window = f"issue_day between date '{first_day}' and date '{fy_end}'"
+    # Early rows that the previous year's file has too.
+    repeated = f"""(issue_day < date '{fy_start}'
+        and coalesce(trim(summons_number) in (select summons_number from previous_ids), false))"""
     counts = con.sql(
         f"""
         select count(*),
             count(*) filter (where violation_tod is null),
             count(*) filter (where violation_tod is not null and issue_day is null),
             count(*) filter (where violation_tod is not null and issue_day is not null
-                and issue_day not between date '{fy_start}' and date '{fy_end}')
+                and not {in_window}),
+            count(*) filter (where violation_tod is not null and {in_window} and {repeated})
         from parsed
         """
     ).fetchall()[0]
@@ -282,7 +319,8 @@ def clean_file(con: duckdb.DuckDBPyConnection, raw_file: Path, out_file: Path, f
             from parsed
             left join street_names s on s.raw_name = parsed.street_name
             where violation_tod is not null
-              and issue_day between date '{fy_start}' and date '{fy_end}'
+              and {in_window}
+              and not {repeated}
               and nullif(trim(summons_number), '') is not null
             qualify row_number() over (
                 partition by trim(summons_number) order by issue_day, violation_tod
@@ -291,18 +329,22 @@ def clean_file(con: duckdb.DuckDBPyConnection, raw_file: Path, out_file: Path, f
         ) to '{out_file.as_posix()}' (format parquet, compression zstd)
         """
     )
-    clean_rows = con.sql(
-        f"select count(*) from read_parquet('{out_file.as_posix()}', hive_partitioning=false)"
-    ).fetchall()[0][0]
-    raw_rows, bad_time, bad_date, outside_fy = counts
+    clean_rows, early = con.sql(
+        f"""select count(*), count(*) filter (where issued_at < date '{fy_start}')
+            from read_parquet('{out_file.as_posix()}', hive_partitioning=false)"""
+    ).fetchall()[0]
+    raw_rows, bad_time, bad_date, outside_fy, in_previous_year = counts
+    dropped_before_ids = bad_time + bad_date + outside_fy + in_previous_year
     return CleanStats(
         fiscal_year=fy,
         raw_rows=raw_rows,
         bad_time=bad_time,
         bad_date=bad_date,
         outside_fy=outside_fy,
-        duplicates=raw_rows - bad_time - bad_date - outside_fy - clean_rows,
+        in_previous_year=in_previous_year,
+        duplicates=raw_rows - dropped_before_ids - clean_rows,
         clean_rows=clean_rows,
+        early=early,
     )
 
 
@@ -312,7 +354,8 @@ def clean_year(fy: int) -> CleanStats:
     if not raw_file.exists():
         raise SystemExit(f"No raw data for FY{fy}. Run: python -m nycparking.fetch {fy}")
     with duckdb.connect() as con:
-        return clean_file(con, raw_file, out_file, fy)
+        previous = config.RAW_DIR / f"fy={fy - 1}" / "tickets.parquet"
+        return clean_file(con, raw_file, out_file, fy, previous if previous.exists() else None)
 
 
 def main(argv: list[str] | None = None) -> None:
