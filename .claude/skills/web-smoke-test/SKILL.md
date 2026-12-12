@@ -35,9 +35,11 @@ npx playwright test -g "About"                 # tests whose title matches
   run with internet access.
 - The clock is fixed to Tuesday 10 AM NYC time (`FIXED_NOW` in `e2e/helpers.ts`).
 - Any console error or uncaught exception fails the test.
-- Some tests are marked `test.fail(...)` for known phone layout bugs; an `x` next to them in
-  the output is expected. If Playwright says one "unexpectedly passed", the bug is fixed:
-  remove the `test.fail` line.
+- A known bug can be marked `test.fail(...)`; an `x` next to it in the output is expected. If
+  Playwright says it "unexpectedly passed", the bug is fixed: remove the `test.fail` line.
+- If another worktree or session may be testing too, pick your own port
+  (`E2E_PORT=5231 npm run e2e`), or the tests can run against the other one's server.
+- `data/tiles/` is shared: rebuilding the tiles during a run fails it with a PMTiles error.
 - On failure, look in `web/e2e/test-results/<test>/`: `test-failed-1.png`, `error-context.md`
   (the page's accessibility tree), and `trace.zip` (`npx playwright show-trace <path>`).
 
