@@ -14,11 +14,34 @@ export interface SearchResult {
   label: string;
   lng: number;
   lat: number;
+  /** The street the address is on, as GeoSearch spells it ("WEST 86 STREET"), if known. */
+  street?: string;
 }
 
 interface GeoSearchFeature {
   geometry?: { type?: string; coordinates?: unknown };
-  properties?: { name?: string; borough?: string; label?: string };
+  properties?: {
+    name?: string;
+    borough?: string;
+    label?: string;
+    street?: string;
+  };
+}
+
+/**
+ * The street of a result: GeoSearch's own `street`, or else the name minus a leading
+ * house number ("200 WEST 86 STREET" -> "WEST 86 STREET", "12-34 31 AVE" -> "31 AVE").
+ * Undefined for places that aren't addresses (e.g. "CENTRAL PARK").
+ */
+export function streetOf(props: {
+  name?: string;
+  street?: string;
+}): string | undefined {
+  if (props.street?.trim()) return props.street.trim();
+  const match = /^\d+[A-Z]?(?:-\d+[A-Z]?)?\s+(.+)$/i.exec(
+    props.name?.trim() ?? "",
+  );
+  return match?.[1];
 }
 
 /** "200 WEST 86 STREET" -> "200 West 86 Street". GeoSearch names come in all caps. */
@@ -48,7 +71,8 @@ export function parseResults(json: unknown, limit = 6): SearchResult[] {
     if (seen.has(label)) continue;
     seen.add(label);
 
-    results.push({ label, lng, lat });
+    const street = streetOf({ ...props, name });
+    results.push(street ? { label, lng, lat, street } : { label, lng, lat });
     if (results.length >= limit) break;
   }
   return results;

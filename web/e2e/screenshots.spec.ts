@@ -22,9 +22,9 @@ test("@screenshots app states", async ({ page }, info) => {
   await page.waitForLoadState("networkidle");
   await shot("2-search-panel");
 
-  // Close the panel first: on phones it covers the time bar (see smoke.spec.ts).
-  await panel.getByRole("button", { name: "Close" }).click();
+  // Switch to Later with the panel still open (the time bar stays reachable).
   await page.getByRole("button", { name: "Later" }).click();
+  await expect(panel.locator(".spot-context")).not.toContainText("now");
   await shot("3-later");
 
   await page.getByRole("combobox", { name: /search/i }).fill("200 W 79 St");

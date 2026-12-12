@@ -2,7 +2,7 @@
 // long you're staying. Native <select> menus, so phones show their own pickers.
 //
 // Other code reads the choice with getSelection() and listens with onChange(). The map's risk
-// layer uses startHour; the spot panel (W3) can use startHour + stayHours with stayRisk().
+// layer and the spot panel both use the whole stay (startHour + stayHours).
 
 import type { IControl } from "maplibre-gl";
 import {
