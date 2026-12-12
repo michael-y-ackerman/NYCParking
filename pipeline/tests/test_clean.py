@@ -114,7 +114,7 @@ def test_clean_file(tmp_path, front_col):
         _raw_row(),
         # dropped: impossible time, date outside FY2026, missing date
         _raw_row(summons_number="2", violation_time="25P"),
-        _raw_row(summons_number="3", issue_date="2025-06-30T00:00:00.000"),
+        _raw_row(summons_number="3", issue_date="2025-05-30T00:00:00.000"),  # 32 days early
         _raw_row(summons_number="4", issue_date=None),
         # kept, with cleanup
         _raw_row(
@@ -160,6 +160,40 @@ def test_clean_file(tmp_path, front_col):
     assert got["5"][1:7] == (dt.datetime(2026, 6, 30, 0, 5), None, None, "NY", "W 86 ST", None)
 
 
+def test_clean_keeps_early_tickets(tmp_path):
+    june = "2025-06-27T00:00:00.000"
+    previous = tmp_path / "previous"
+    previous.mkdir()
+    prev_raw = _write_raw(
+        previous,
+        [_raw_row(summons_number="3", issue_date=june)],
+        "violation_in_front_of_or",
+    )
+    raw = _write_raw(
+        tmp_path,
+        [
+            _raw_row(summons_number="1", issue_date="2025-05-31T00:00:00.000"),  # 31 days
+            _raw_row(summons_number="2", issue_date=june),
+            _raw_row(summons_number="3", issue_date=june),  # the previous year has it
+            _raw_row(summons_number="4", issue_date="2025-05-30T00:00:00.000"),  # too early
+            _raw_row(summons_number="5", issue_date="2026-07-01T00:00:00.000"),  # too late
+        ],
+        "violation_in_front_of_or",
+    )
+    out = tmp_path / "tickets.parquet"
+    con = duckdb.connect()
+    stats = clean.clean_file(con, raw, out, 2026, prev_raw)
+
+    assert (stats.outside_fy, stats.in_previous_year, stats.duplicates) == (2, 1, 0)
+    assert (stats.clean_rows, stats.early) == (2, 2)
+    src = f"read_parquet('{out.as_posix()}', hive_partitioning=false)"
+    rows = con.sql(f"select summons_number, issued_at, fiscal_year from {src}").fetchall()
+    assert sorted(rows) == [
+        ("1", dt.datetime(2025, 5, 31, 9, 14), 2026),
+        ("2", dt.datetime(2025, 6, 27, 9, 14), 2026),
+    ]
+
+
 def _have_raw(fy: int) -> bool:
     return (config.RAW_DIR / f"fy={fy}" / "tickets.parquet").exists()
 
@@ -179,8 +213,8 @@ def test_clean_real_year(tmp_path, fy):
     assert [(r[0], r[1]) for r in described] == list(schema.CLEAN_TICKET_COLUMNS.items())
     (outside, null_ts, dupes, bad_county, front_null) = con.sql(
         f"""select
-            count(*) filter (where issued_at::date not between date '{fy - 1}-07-01'
-                                                          and date '{fy}-06-30'),
+            count(*) filter (where issued_at::date not between
+                date '{fy - 1}-07-01' - {clean.EARLY_DAYS} and date '{fy}-06-30'),
             count(*) filter (where issued_at is null),
             count(*) - count(distinct summons_number),
             count(*) filter (where county not in ('NY', 'BX', 'K', 'Q', 'R')),

@@ -128,7 +128,10 @@ def load(con: duckdb.DuckDBPyConnection, years: list[int]) -> None:
         """
     )
     # A fiscal year covers July 1 to June 30. The current year's dataset is still growing,
-    # so it covers up to its newest ticket.
+    # so it covers up to its newest ticket. A year's file also holds late-June tickets
+    # from before its July 1 (schema, contract 1). Those days belong to the year before:
+    # they count if that year is loaded, with the tickets from both files. If only that
+    # year is loaded, its last days of June are nearly empty and drop_days calls them a gap.
     con.sql(
         """
         create or replace table days as

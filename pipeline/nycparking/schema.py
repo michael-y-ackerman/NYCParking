@@ -8,12 +8,16 @@ same change. web/src/risk.ts mirrors RISK_* below for the web app.
 # 1. Clean tickets: data/processed/tickets/fy=YYYY/tickets.parquet
 #    Written by the cleaning step (all years in one consistent format).
 #    Read by geocoding and the risk model.
-#    Rows with an impossible date/time, or a date outside the fiscal year, are dropped.
+#    Rows with an impossible date/time, or a date outside the fiscal year, are dropped,
+#    except tickets dated up to 31 days before July 1 (clean.EARLY_DAYS): the city files
+#    most late-June tickets in the next year's dataset. They keep their real date.
+#    So a late-June day's tickets can be in two years' files: group by issued_at, not
+#    fiscal_year. summons_number is unique across all years.
 # ---------------------------------------------------------------------------
 CLEAN_TICKET_COLUMNS: dict[str, str] = {
     # name: DuckDB type
     "summons_number": "VARCHAR",  # unique ticket ID
-    "fiscal_year": "SMALLINT",
+    "fiscal_year": "SMALLINT",  # the dataset (folder) it came from, even if issued earlier
     "issued_at": "TIMESTAMP",  # local NYC time: issue_date + violation_time
     "violation_code": "SMALLINT",
     "violation_description": "VARCHAR",  # may be NULL; carries sub-types like 46A/46B
