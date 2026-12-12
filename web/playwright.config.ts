@@ -1,8 +1,8 @@
 // Browser smoke tests (task W10). Run with `npm run e2e`; kept out of `npm test` (Vitest).
 // Uses the Chrome already installed on this machine (channel "chrome"), so Playwright
 // never downloads a browser. Playwright starts the Vite dev server itself and stops it
-// when the run ends. The dev server (not `vite preview`) is used because only it serves
-// the local basemap tiles at /tiles/*.
+// when the run ends. Tests use the dev server; more.spec.ts also
+// builds the app and checks it under `vite preview`.
 
 import { defineConfig, devices } from "@playwright/test";
 
