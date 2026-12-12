@@ -6,7 +6,10 @@
 
 import { defineConfig, devices } from "@playwright/test";
 
-const PORT = 5199;
+// Set E2E_PORT to run beside another worktree's smoke test (each needs its own port).
+// (The app's tsconfig has no Node types, so declare the one Node global used here.)
+declare const process: { env: Record<string, string | undefined> };
+const PORT = Number(process.env.E2E_PORT ?? 5199);
 
 export default defineConfig({
   testDir: "e2e",

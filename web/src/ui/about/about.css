@@ -33,6 +33,13 @@
   line-height: 1.35;
 }
 
+/* On phones MapLibre's credits stretch across the bottom. Sit just above them. */
+@media (max-width: 640px) {
+  .maplibregl-ctrl-bottom-left .about-notice.maplibregl-ctrl {
+    margin-bottom: 36px;
+  }
+}
+
 .about-notice-more {
   padding: 0;
   border: 0;
