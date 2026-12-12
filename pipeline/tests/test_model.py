@@ -139,6 +139,48 @@ def test_visits_same_minute_tickets_stay_in_their_visit():
     assert rows == [(first, first, 1), (later, later, 8)]
 
 
+def _write_year(tmp_path, fy: int, tickets: list[tuple[str, datetime]]) -> None:
+    """Clean tickets and their matches for one fiscal year, as load() reads them."""
+    con = duckdb.connect()
+    con.sql(
+        "create table t (summons_number varchar, fiscal_year smallint, issued_at timestamp, "
+        "issuer_code varchar, violation_code smallint)"
+    )
+    con.executemany("insert into t values (?, ?, ?, 'A', 21)", [(s, fy, at) for s, at in tickets])
+    for folder, name, select in (
+        ("tickets", "tickets", "*"),
+        ("matches", "matches", "summons_number, 'a' as blockface_id"),
+    ):
+        out = tmp_path / folder / f"fy={fy}" / f"{name}.parquet"
+        out.parent.mkdir(parents=True)
+        con.sql(f"copy (select {select} from t) to '{out.as_posix()}' (format parquet)")
+
+
+def test_load_reads_a_june_day_from_both_years(tmp_path, monkeypatch):
+    june = datetime(2025, 6, 27, 9, 0)
+    _write_year(tmp_path, 2025, [("old", june)])
+    _write_year(tmp_path, 2026, [("early", june), ("new", datetime(2025, 7, 2, 9, 0))])
+    bf = tmp_path / "blockfaces.parquet"
+    duckdb.connect().sql(
+        f"copy (select 'a' as blockface_id, 1 as street_code, 20 as precinct) "
+        f"to '{bf.as_posix()}' (format parquet)"
+    )
+    monkeypatch.setattr(model, "TICKETS_DIR", tmp_path / "tickets")
+    monkeypatch.setattr(model, "MATCHES_DIR", tmp_path / "matches")
+    monkeypatch.setattr(model, "BLOCKFACES_PARQUET", bf)
+
+    def loaded(years):
+        con = duckdb.connect()
+        model.load(con, years)
+        n = con.sql(f"select count(*) from tk where issued_at = timestamp '{june}'").fetchall()
+        covered = con.execute("select count(*) from days where day = ?", [june.date()]).fetchall()
+        return n[0][0], covered[0][0]
+
+    assert loaded([2025, 2026]) == (2, 1)
+    # Without FY2025 the day is left out: most of its tickets would be missing.
+    assert loaded([2026]) == (1, 0)
+
+
 def _all_tk(con, rows) -> None:
     con.sql("create table all_tk (issued_at timestamp, violation_code smallint)")
     con.executemany("insert into all_tk values (?, ?)", rows)
