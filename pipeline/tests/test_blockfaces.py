@@ -186,3 +186,18 @@ def test_loop_without_intersections():
     assert len(faces) == 2
     assert all(len(f.segment_ids) == 2 for f in faces)
     assert faces[0].street == "Circle Dr"
+
+
+@pytest.mark.parametrize(
+    "street,traffic,expected",
+    [
+        ("BIKE PATH", "P", True),
+        ("EAST 103 STREET FOOTBRIDGE", "P", True),
+        ("WEST 151 STREET PEDESTRIAN OVPS", "P", True),
+        ("WEST 64 STREET", "P", False),  # marked pedestrian, but ticketed curbs
+        ("BRIDLE PATH", "T", False),  # a path-like name alone isn't enough
+        ("AMSTERDAM AVENUE", None, False),
+    ],
+)
+def test_is_foot_path(street, traffic, expected):
+    assert bf.is_foot_path(street, traffic) is expected

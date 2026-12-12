@@ -29,6 +29,7 @@ tickets carry (LION '113610' = ticket street_code1 13610, Broadway in Manhattan)
 import argparse
 import json
 import math
+import re
 import struct
 import zipfile
 from collections import defaultdict
@@ -65,6 +66,11 @@ CENTERLINE_LAYERS = ("G", "B")
 NON_ROAD_TYPES = ("6", "7", "8")
 CURB_ROAD_TYPES = ("1", "3", "10")
 NO_CURB_NONPED = ("V", "D")
+# Bike paths and footbridges that LION codes as streets or bridges (the UWS 'BIKE PATH' at
+# W 79th St) get no curbs either, but still end a block, so block-face IDs don't move. They
+# need both TrafDir 'P' (no vehicles) and a path-like name: LION also marks W 64th St
+# (Broadway to Columbus Ave) 'P', and parking tickets are still written there.
+FOOT_PATH_NAME = re.compile(r"\b(PATH|BIKE|PEDESTRIAN|FOOTBRIDGE|OVERPASS|OVPS)\b")
 
 DEFAULT_STREET_WIDTH_FT = 30.0
 MIN_OFFSET_FT, MAX_OFFSET_FT = 8.0, 35.0
@@ -298,6 +304,11 @@ def display_name(lion_street: str) -> str:
     return " ".join(out)
 
 
+def is_foot_path(lion_street: str, traffic_direction: str | None) -> bool:
+    """True for a bike or foot path (see FOOT_PATH_NAME)."""
+    return (traffic_direction or "").strip() == "P" and bool(FOOT_PATH_NAME.search(lion_street))
+
+
 # ---------------------------------------------------------------------------
 # Chaining segments into block-faces
 # ---------------------------------------------------------------------------
@@ -317,7 +328,7 @@ class Segment:
     right_hi: int = 0
     width_ft: float | None = None  # StreetWidth_Min
     parking_lanes: int | None = None  # Number_Park_Lanes
-    parkable: bool = True  # False for highways, ramps, park drives: no curb parking
+    parkable: bool = True  # False for highways, ramps, park drives, paths: no curb parking
 
 
 @dataclass
@@ -517,7 +528,7 @@ def read_segments(
             SegmentID, Street, StreetCode, NodeIDFrom, NodeIDTo, SHAPE,
             FromLeft, ToLeft, FromRight, ToRight, StreetWidth_Min,
             try_cast(trim(Number_Park_Lanes) as integer),
-            trim(RW_TYPE) in ({curb}) and NonPed not in ({nonped})
+            trim(RW_TYPE) in ({curb}) and NonPed not in ({nonped}), TrafDir
         from st_read('{gdb.as_posix()}', layer='lion', keep_wkb=true)
         where FeatureTyp in ({ft}) and RB_Layer in ({rb}) and trim(RW_TYPE) not in ({nonroad})
             and trim(StreetCode) <> '' and SHAPE is not null {where}
@@ -544,7 +555,7 @@ def read_segments(
                 right_hi=max(lo_r, hi_r),
                 width_ft=r[10],
                 parking_lanes=r[11],
-                parkable=bool(r[12]),
+                parkable=bool(r[12]) and not is_foot_path(r[1], r[13]),
             )
         )
     return segments
