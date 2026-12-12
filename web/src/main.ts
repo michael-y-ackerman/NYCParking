@@ -1,8 +1,8 @@
-import { layers, namedFlavor } from "@protomaps/basemaps";
 import { addProtocol, Map as MapLibreMap, setWorkerUrl } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import { Protocol } from "pmtiles";
+import { basemapLayers } from "./layers/basemap";
 import { addRiskLayer, chooseRiskData, setRiskStay } from "./layers/riskLayer";
 import "./style.css";
 import { addAbout } from "./ui/about";
@@ -65,7 +65,7 @@ const map = new MapLibreMap({
           '<a href="https://protomaps.com">Protomaps</a> © <a href="https://openstreetmap.org/copyright">OpenStreetMap</a>',
       },
     },
-    layers: layers("protomaps", namedFlavor("light"), { lang: "en" }),
+    layers: basemapLayers("protomaps"),
   },
 });
 
