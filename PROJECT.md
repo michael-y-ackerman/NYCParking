@@ -149,7 +149,7 @@ Each task is sized for one agent. **Ready** tasks can run at the same time. They
 
 **Suggested first wave:** D1, G1, W1, W4. All four are done. After that, start Ready tasks by priority, P1 first.
 
-**Paused 2026-12-11 (usage limit hit, resets 3:10 PM):** G3, W11, W19 and D3 stopped mid-task (G3 had saved nothing and was redone; it's now done). Their unfinished work is kept in their worktrees under `.claude/worktrees/agent-*` (W19 was measuring glyph ranges). Two read-only reviews (pipeline and web: real defects, not style) also stopped before reporting. **To resume:** in a main session say *"resume the paused agents"*. The main session sends each paused agent a message to continue. If that's no longer possible, it starts the task fresh, telling it to reuse the worktree's uncommitted work (check `git -C <worktree> status`). Merge as usual. The D2 download isn't an agent and keeps running (log: `data/d2-fetch.log`).
+**Paused 2026-12-11 (usage limit hit, resets 3:10 PM):** G3, W11, W19 and D3 stopped mid-task (G3 had saved nothing and D3 none either; both were redone and are done). Their unfinished work is kept in their worktrees under `.claude/worktrees/agent-*` (W19 was measuring glyph ranges). Two read-only reviews (pipeline and web: real defects, not style) also stopped before reporting. **To resume:** in a main session say *"resume the paused agents"*. The main session sends each paused agent a message to continue. If that's no longer possible, it starts the task fresh, telling it to reuse the worktree's uncommitted work (check `git -C <worktree> status`). Merge as usual. The D2 download isn't an agent and keeps running (log: `data/d2-fetch.log`).
 
 | ID | Task | Priority | Scope | Status | Depends on | Touches |
 |---|---|---|---|---|---|---|
@@ -167,7 +167,6 @@ Each task is sized for one agent. **Ready** tasks can run at the same time. They
 | M5 | **Separate street cleaning from other enforcement** in the risk output (e.g. `c_n` = street-cleaning share of `h_n`), so the app can lower risk on holidays and snow days. Risk contract change. | P3 | Nice | Waiting | M4 ✓, W20 | `pipeline/nycparking/model.py`, `schema.py`, `web/src/risk.ts` |
 | W21 | **Colors for long stays:** with an 8–24 h stay most block-faces turn orange to dark red, so the map stops helping you choose between blocks. Look at 8/12/24 h on the real tiles with the user and decide: keep it (honest), add a legend note, or a color scale that depends on stay length. | P3 | Nice | Ready (needs your eye) | W12 ✓ | `web/src/layers/`, `web/src/ui/legend/` |
 | W22 | **Keep the picked spot visible above the phone sheet:** the map centers a searched spot, and the bottom sheet (up to 60% of the screen) leaves little map between it and the time bar. When the panel opens on a phone, ease the map with bottom padding = sheet height. Check a landscape phone and a short screen too. | P2 | MVP | Ready | W14 ✓ | `web/src/ui/panel/` |
-| D3 | **Keep late-June tickets:** clean tickets dated before their file's fiscal year under their real date (up to ~31 days early), and remove duplicates across years by `summons_number`. Contract change to the clean-ticket contract (its fiscal-year rule) agreed in Open issues (now in HISTORY.md). Then check that the model's last-week-of-June "gap days" disappear once the next year's file is cleaned (model.py must read a June day's tickets from both files). | P2 | MVP | **Paused** (`task/D3`) | D1 ✓ | `pipeline/nycparking/clean.py`, `schema.py`, `model.py` (gap-day logic), tests |
 
 **Things only you can do:** `gh auth login` (GitHub), NYC Open Data app token in `.env` (speeds up D2), Cloudflare account (X1).
 
@@ -175,6 +174,8 @@ Each task is sized for one agent. **Ready** tasks can run at the same time. They
 
 Deferred questions and checks to come back to. Each one says why it matters and what would settle it. Once resolved, an item moves to HISTORY.md.
 
+- [ ] **Rerun the pipeline once D2 finishes** (`clean`, `match`, `model`, `tiles`). The files in `data/processed/` were built before D3, so they still lack the late-June tickets. A year's last days of June are complete only when the next year is downloaded and cleaned too. Do it before M3 retunes the model.
+- [ ] **A few real early tickets are still dropped:** ~60 in FY2026 are dated 32–41 days before July 1, past the 31-day window (`EARLY_DAYS` in `clean.py`). Too few to matter; widen it only if M3 shows a reason.
 - [ ] **Even house numbers between LION's odd-only ranges next to parks** (~300 tickets a year, Riverside Dr). Currently unmatched. Small; fix if Riverside Dr results look thin. (`TODO(follow-up)` in `match.py`.)
 - [ ] **Park paths show up as cross streets** on Central Park West ("Central Park Great Hill" at W 103rd, "Central Park Entrance W 106 St"), so the spot panel can name a footpath. Cosmetic. *To settle:* leave foot paths out of cross-street labels in `blockfaces.py`.
 - [ ] **Block-face IDs may change with a new LION release** (they're built from LION segment IDs). Before switching `LION_RELEASE`, compare old and new IDs. (`TODO(follow-up)` in `schema.py`.)
