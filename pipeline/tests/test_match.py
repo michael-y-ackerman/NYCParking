@@ -34,6 +34,11 @@ TICKETS = [
     ("inter_nothing_south", "AMSTERDAM AVE", 11710, None, None, "I", "E", "20ft S/of W 1st St"),
     ("inter_street", "W 1 ST", 1, None, None, "I", "S", "30ft E/of Amsterdam"),
     ("unknown_street", "NOWHERE", 99999, 1, 2, "F", "104", None),
+    # Free text, no house number or codes: the block, not the side (block_only).
+    ("free_north", "AMSTERDAM AVE", None, None, None, None, None, "VE 80' N/O WEST 1 ST"),
+    ("free_north_2", "AMSTERDAM AVE", None, None, None, None, None, "VE 5' N/O WEST 2 S"),
+    ("free_nothing_south", "AMSTERDAM AVE", None, None, None, None, None, "VE 5' S/O WEST 1"),
+    ("free_cut_number", "AMSTERDAM AVE", None, None, None, None, None, "VE 100' S/O WEST 10"),
 ]
 
 EXPECTED = {
@@ -51,6 +56,17 @@ EXPECTED = {
     "inter_nothing_south": (None, None),
     "inter_street": ("S1", "intersection"),
     "unknown_street": (None, None),
+    "free_north": (None, None),
+    "free_north_2": (None, None),
+    "free_nothing_south": (None, None),
+    "free_cut_number": (None, None),
+}
+
+# block_only: the curbs each side-less ticket could be on.
+EXPECTED_BLOCK = {
+    "cross_no_house": {"A_E", "A_W"},
+    "free_north": {"A_E", "A_W"},  # starts at W 1st St, runs north
+    "free_north_2": {"B_E", "B_W"},  # starts at W 2nd St, runs north
 }
 
 
@@ -95,6 +111,19 @@ def test_match(con, summons):
         "select blockface_id, match_method from m where summons_number = ?", params=[summons]
     ).fetchall()[0]
     assert got == EXPECTED[summons]
+
+
+def test_block_only(con):
+    match.block_only(con)
+    got: dict[str, set[str]] = {}
+    for summons, bf_id in con.sql("select summons_number, blockface_id from m_block").fetchall():
+        got.setdefault(summons, set()).add(bf_id)
+    # Not here: matched tickets, no block south of W 1st St, a cut-off street number.
+    assert got == EXPECTED_BLOCK
+
+
+def test_block_only_columns_contract():
+    assert list(schema.BLOCK_ONLY_COLUMNS) == ["summons_number", "fiscal_year", "blockface_id"]
 
 
 def test_opposite_sides_are_paired(con):

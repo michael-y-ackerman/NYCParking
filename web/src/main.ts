@@ -3,7 +3,7 @@ import { addProtocol, Map as MapLibreMap, setWorkerUrl } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import { Protocol } from "pmtiles";
-import { addRiskLayer, chooseRiskData, setRiskHour } from "./layers/riskLayer";
+import { addRiskLayer, chooseRiskData, setRiskStay } from "./layers/riskLayer";
 import "./style.css";
 import { addAbout } from "./ui/about";
 import { SpotPanel } from "./ui/panel";
@@ -73,10 +73,12 @@ const map = new MapLibreMap({
 const time = new TimeControl();
 map.addControl(time, "bottom-left");
 
-// Risk colors for the chosen start hour (NYC time); recolor when the choice changes.
+// Risk colors for the whole chosen stay (start hour in NYC time + length); recolor when the
+// choice changes.
 map.on("load", () => {
-  addRiskLayer(map, time.getSelection().startHour, riskData);
-  time.onChange((selection) => setRiskHour(map, selection.startHour));
+  const { startHour, stayHours } = time.getSelection();
+  addRiskLayer(map, startHour, riskData, stayHours);
+  time.onChange((sel) => setRiskStay(map, sel.startHour, sel.stayHours));
 });
 
 // Tap a block-face to see the ticket risk for the chosen stay there.

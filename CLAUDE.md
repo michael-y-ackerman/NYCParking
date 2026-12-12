@@ -2,9 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-The project's vision, decisions, stack and roadmap live in PROJECT.md, imported here:
-
-@PROJECT.md
+Project details live in PROJECT.md. Don't read it all: read only your task's row on the Task board, plus any section your task names. Read the Decisions table only if your task touches a decision.
 
 ## How to work with the user
 
@@ -12,7 +10,7 @@ The project's vision, decisions, stack and roadmap live in PROJECT.md, imported 
 - Point out tradeoffs and weak spots.
 - Explain things in plain language. The user is new to some of this tooling.
 - Treat the Decisions table in PROJECT.md as settled. Reopen a decision only with a new reason, and say what it is.
-- When something is decided or done, update PROJECT.md (decisions, stack, roadmap checkboxes) rather than creating new doc files. Docs are limited to three: PROJECT.md (owner), CLAUDE.md (Claude), README.md (visitors). The one exception is temporary `notes/<task-id>.md` files from parallel agents (see below), which are deleted once merged into PROJECT.md.
+- When something is decided or done, update PROJECT.md (decisions, stack, roadmap checkboxes) rather than creating new doc files. Docs are limited to four: PROJECT.md (owner), CLAUDE.md (Claude), README.md (visitors), and HISTORY.md (finished work moved out of PROJECT.md: Done tasks, resolved Open issues, completed checklists; append-only, don't read it unless a task needs the background). The one exception is temporary `notes/<task-id>.md` files from parallel agents (see below), which are deleted once merged into PROJECT.md.
 - Secrets go in `.env` (gitignored). `.env.example` lists the variable names.
 - After finishing each task, give a short plain-English summary: what you did, what you changed, and anything I need to check or decide.
 - **Make obvious fixes yourself; don't ask.** Bring the user only real choices, with a recommendation.
@@ -31,6 +29,9 @@ Several agents may work on this repo at the same time. Each takes one task from 
 - **Follow-ups go in the notes file, not just the report.** End `notes/<task-id>.md` with a **Follow-ups** list: each open issue, finding for another task, or proposed contract change. Also leave a `TODO(follow-up):` comment at the relevant code, if there is one. This way nothing is lost if the chat is closed.
 - **Final report:** the branch name, what was done, how it was verified, anything left over or blocked, and anything the user needs to decide. Propose any new tasks in the task board's format, with a priority (P1–P3) and a scope (MVP or Nice).
 - Data downloads are slow (about 4.5 minutes per UWS year without an app token). Reuse what's in `data/raw/` and don't re-download.
+- Subagent models: Haiku for searching, reading, git and status checks; Sonnet for normal coding; Opus only for design or something Sonnet failed at.
+- Subagent reports: under 150 words.
+- Run at most 3 task agents at once.
 
 ## Merging a task branch (main session, when the user says e.g. "merge task/d1")
 
@@ -38,7 +39,7 @@ Worktrees started with `claude --worktree <name>` live under `.claude/worktrees/
 
 1. Review `git log main..<branch>` and `git diff main...<branch>`. Check that it stayed in its task's folders, didn't change a contract silently, and didn't commit data or secrets.
 2. Merge into `main` with `git merge --no-ff <branch>`, then run lint, format check and tests for both `pipeline/` and `web/`. On conflicts, resolve them and explain the resolution to the user.
-3. Update PROJECT.md: mark the task done on the task board, move tasks whose dependencies are now met to **Ready**, and fold in the branch's `notes/<task-id>.md` (and anything else from the agent's report). Add new tasks it proposes (with priority and scope; renumber if the ID is already taken) and copy every item under its **Follow-ups** into **Open issues** (or onto the task board), unless it was already resolved. Then `git rm` the notes file and commit.
+3. Update PROJECT.md: move the task's row, marked **Done**, from the task board to the end of the Done tasks table in HISTORY.md, move tasks whose dependencies are now met to **Ready**, and fold in the branch's `notes/<task-id>.md` (and anything else from the agent's report). Add new tasks it proposes (with priority and scope; renumber if the ID is already taken) and copy every item under its **Follow-ups** into **Open issues** (or onto the task board), unless it was already resolved. Move any Open issues the branch resolves to HISTORY.md. Then `git rm` the notes file and commit.
 4. Clean up: `git worktree remove <path>` and `git branch -d <branch>`.
 5. Give the user a short summary and suggest the next tasks to start: Ready tasks, MVP before Nice, P1 first.
 
@@ -47,7 +48,7 @@ Worktrees started with `claude --worktree <name>` live under `.claude/worktrees/
 - `pipeline/`: Python package `nycparking`, the offline data processing. Its virtual environment is at `pipeline/.venv`.
   - `config.py`: paths, dataset IDs per fiscal year, pilot precincts. `schema.py`: data contracts.
   - `blockfaces.py`: downloads LION and precinct boundaries, builds block-faces to `data/processed/blockfaces/`.
-  - `fetch.py`: download tickets to `data/raw/fy=YYYY/tickets.parquet` (raw text columns, vehicle columns dropped). `clean.py`: raw → `data/processed/tickets/fy=YYYY/tickets.parquet` in the clean-ticket contract format. `profile.py`: summary stats. `sample_risk.py`: generates the fake risk sample. `tiles.py`: risk GeoJSON → `data/tiles/risk.pmtiles` via tippecanoe in Docker. `model.py`: risk model, clean tickets + matches → `data/processed/risk/risk.geojson` in the risk contract format.
+  - `fetch.py`: download tickets to `data/raw/fy=YYYY/tickets.parquet` (raw text columns, vehicle columns dropped). `clean.py`: raw → `data/processed/tickets/fy=YYYY/tickets.parquet` in the clean-ticket contract format. `profile.py`: summary stats. `sample_risk.py`: generates the fake risk sample. `tiles.py`: risk GeoJSON → `data/tiles/risk.pmtiles` via tippecanoe in Docker. `holidays.py`: DOT's alternate-side suspension calendar (hardcoded, per year). `match.py` also writes `block_only.parquet` (contract 5: side-less tickets and their candidate curbs). `model.py`: risk model, clean tickets + matches → `data/processed/risk/risk.geojson` in the risk contract format.
 - `web/`: Vite + TypeScript + MapLibre app, deployed to Cloudflare Pages. `src/risk.ts` holds the risk contract types and the stay-risk calculation. `public/sample/risk-sample.geojson` is FAKE risk data in the contract's format, on the real UWS block-faces (rerun `sample_risk` after rebuilding block-faces), for building the UI before the real model exists.
 - `data/`: downloaded and generated data (gitignored, never committed). Read Parquet under `data/raw/fy=*` with `hive_partitioning=false`, or DuckDB adds an `fy` column from the folder name. `data/tiles/*.pmtiles` are map files; the Vite dev server serves them at `/tiles/*` (plugin in `web/vite.config.ts`). In production, `VITE_BASEMAP_URL` will point at R2.
 - `tools/`: downloaded command-line tools (gitignored), e.g. `tools/pmtiles/pmtiles.exe` from the go-pmtiles GitHub releases.
