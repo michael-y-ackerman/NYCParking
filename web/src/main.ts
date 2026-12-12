@@ -37,8 +37,9 @@ const riskData = chooseRiskData(
   ).href,
 );
 
-// Free font and icon files published by Protomaps. Self-host these before launch.
-const ASSETS = "https://protomaps.github.io/basemaps-assets";
+// The basemap's fonts and icons, served from our own site (public/basemap; see
+// scripts/basemap-assets.mjs). Joined as text: `new URL` would escape the {placeholders}.
+const ASSETS = `${window.location.origin}${import.meta.env.BASE_URL}basemap`;
 
 // MapLibre looks for its worker next to its own file, which breaks once Vite bundles it.
 // Point it at the worker file explicitly (works in dev and in production builds).
