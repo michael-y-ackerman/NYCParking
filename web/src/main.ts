@@ -2,8 +2,8 @@ import { addProtocol, Map as MapLibreMap, setWorkerUrl } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import { Protocol } from "pmtiles";
+import { basemapLayers } from "./layers/basemap";
 import { addRiskLayer, chooseRiskData, setRiskStay } from "./layers/riskLayer";
-import { basemapStyle } from "./layers/basemap";
 import "./style.css";
 import { addAbout } from "./ui/about";
 import { SpotPanel } from "./ui/panel";
@@ -44,10 +44,6 @@ const ASSETS = "https://protomaps.github.io/basemaps-assets";
 // Point it at the worker file explicitly (works in dev and in production builds).
 setWorkerUrl(maplibreWorkerUrl);
 
-// TEMPORARY (W11): pick a candidate look with ?look=a|b|c.
-const look = new URLSearchParams(window.location.search).get("look") ?? "a";
-const basemap = basemapStyle("protomaps", look === "c" ? "minimal" : "soft");
-
 const protocol = new Protocol();
 addProtocol("pmtiles", protocol.tile);
 
@@ -69,7 +65,7 @@ const map = new MapLibreMap({
           '<a href="https://protomaps.com">Protomaps</a> © <a href="https://openstreetmap.org/copyright">OpenStreetMap</a>',
       },
     },
-    layers: basemap,
+    layers: basemapLayers("protomaps"),
   },
 });
 
@@ -81,13 +77,7 @@ map.addControl(time, "bottom-left");
 // choice changes.
 map.on("load", () => {
   const { startHour, stayHours } = time.getSelection();
-  addRiskLayer(
-    map,
-    startHour,
-    riskData,
-    stayHours,
-    look === "b" ? "dashed" : "thin",
-  );
+  addRiskLayer(map, startHour, riskData, stayHours);
   time.onChange((sel) => setRiskStay(map, sel.startHour, sel.stayHours));
 });
 
