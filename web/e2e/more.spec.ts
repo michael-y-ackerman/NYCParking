@@ -123,17 +123,9 @@ test.describe("with the dev server", () => {
       permissions: ["geolocation"],
     });
 
-    test("drops a pin and opens the panel", async ({ page }, info) => {
+    test("drops a pin and opens the panel", async ({ page }) => {
       await openApp(page);
-      const button = page.getByRole("button", { name: "Use my location" });
-      if (info.project.name === "phone") {
-        // TODO(follow-up): once W14 moves the button, click it on phones too.
-        // On phones the About button covers this one (known bug, see the test.fail in
-        // smoke.spec.ts), so press it from the keyboard instead of tapping it.
-        await button.press("Enter");
-      } else {
-        await button.click();
-      }
+      await page.getByRole("button", { name: "Use my location" }).click();
 
       await expect(page.locator(".maplibregl-marker")).toBeVisible();
       await expect(panel(page)).toBeVisible();
