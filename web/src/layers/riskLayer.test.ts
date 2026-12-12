@@ -13,6 +13,7 @@ import {
 import {
   addRiskLayer,
   chooseRiskData,
+  RISK_CASING_LAYER_ID,
   RISK_LAYER_ID,
   RISK_SOURCE_ID,
   riskColorExpression,
@@ -174,10 +175,14 @@ describe("addRiskLayer", () => {
         promoteId: "id",
       }),
     );
-    const [layer, beforeId] = map.addLayer.mock.calls[0];
+    // The white outline goes in first, so it draws under the risk lines.
+    const [[casing, casingBefore], [layer, beforeId]] = map.addLayer.mock.calls;
+    expect(casing.id).toBe(RISK_CASING_LAYER_ID);
+    expect(casing["source-layer"]).toBe(RISK_SOURCE_LAYER);
     expect(layer.id).toBe(RISK_LAYER_ID);
     expect(layer.source).toBe(RISK_SOURCE_ID);
     expect(layer["source-layer"]).toBe(RISK_SOURCE_LAYER);
+    expect(casingBefore).toBe("road-labels");
     expect(beforeId).toBe("road-labels");
   });
 

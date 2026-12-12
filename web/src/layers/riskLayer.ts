@@ -63,16 +63,85 @@ export const RISK_COLOR_STOPS: readonly [number, string][] = [
   [0.7, "#8b0a26"],
 ];
 
-/** Less confident estimates are drawn fainter (conf 0 = low, 1 = medium, 2 = high). */
-const CONFIDENCE_OPACITY: ExpressionSpecification = [
-  "match",
-  ["get", "conf"],
-  0,
-  0.45,
-  1,
-  0.75,
-  1,
+/** How low-confidence estimates are told apart (conf 0 = low, 1 = medium, 2 = high). */
+export type ConfidenceStyle = "thin" | "dashed";
+
+export const RISK_CASING_LAYER_ID = "risk-casing";
+
+/** Line width by zoom: thin when zoomed out, curb-hugging thick when zoomed in. */
+const WIDTHS: readonly [zoom: number, width: number][] = [
+  [12, 1],
+  [14.5, 2.6],
+  [16, 5],
+  [18, 10],
 ];
+
+/** Extra width of the light outline under each line (both edges together). */
+const CASING: readonly number[] = [0, 1.6, 2.5, 3];
+
+/**
+ * Sideways shift toward the curb (positive = right of travel, where the curb is). The two
+ * curbs of a street are only a few pixels apart at mid zooms; this keeps them apart. Zoomed
+ * in, the geometry is wide enough on its own.
+ */
+export const RISK_LINE_OFFSET: ExpressionSpecification = [
+  "interpolate",
+  ["linear"],
+  ["zoom"],
+  12,
+  0.5,
+  14.5,
+  1.2,
+  16,
+  0.5,
+  17,
+  0,
+];
+
+/** Width expression; with "thin", less confident lines are narrower. */
+function lineWidth(
+  confidence: ConfidenceStyle,
+  extra: readonly number[] = [],
+): ExpressionSpecification {
+  return [
+    "interpolate",
+    ["exponential", 1.6],
+    ["zoom"],
+    ...WIDTHS.flatMap(([zoom, width], i) => [
+      zoom,
+      confidence === "thin"
+        ? [
+            "match",
+            ["get", "conf"],
+            0,
+            width * 0.5 + (extra[i] ?? 0),
+            1,
+            width * 0.8 + (extra[i] ?? 0),
+            width + (extra[i] ?? 0),
+          ]
+        : width + (extra[i] ?? 0),
+    ]),
+  ] as ExpressionSpecification;
+}
+
+/** A light outline under the risk lines, so they read on the gray basemap. */
+export function riskCasingSpec(
+  sourceLayer?: string,
+  confidence: ConfidenceStyle = "thin",
+): LineLayerSpecification {
+  return {
+    id: RISK_CASING_LAYER_ID,
+    type: "line",
+    source: RISK_SOURCE_ID,
+    ...(sourceLayer ? { "source-layer": sourceLayer } : {}),
+    layout: { "line-cap": "butt", "line-join": "round" },
+    paint: {
+      "line-color": "#ffffff",
+      "line-width": lineWidth(confidence, CASING),
+      "line-offset": RISK_LINE_OFFSET,
+    },
+  };
+}
 
 /** One hour's risk, read from the feature. Missing values count as 0 rather than breaking the layer. */
 function hourRisk(hour: number): ExpressionSpecification {
@@ -132,30 +201,30 @@ export function riskLayerSpec(
   hour: number,
   sourceLayer?: string,
   stayHours = 1,
+  confidence: ConfidenceStyle = "thin",
 ): LineLayerSpecification {
   return {
     id: RISK_LAYER_ID,
     type: "line",
     source: RISK_SOURCE_ID,
     ...(sourceLayer ? { "source-layer": sourceLayer } : {}),
-    layout: { "line-cap": "round", "line-join": "round" },
+    // Butt caps: round ones reach past the line's end and close blocks into boxes.
+    layout: { "line-cap": "butt", "line-join": "round" },
     paint: {
       "line-color": riskColorExpression(hour, stayHours),
-      "line-opacity": CONFIDENCE_OPACITY,
-      // Thin when zoomed out, curb-hugging thick when zoomed in.
-      // TODO(follow-up): at the default zoom (14.5) the two curbs of a street are ~2 px
-      // apart but the lines are ~4 px wide, so only one side's color shows (W11, notes/W7.md).
-      "line-width": [
-        "interpolate",
-        ["exponential", 1.6],
-        ["zoom"],
-        12,
-        1,
-        15,
-        3.5,
-        18,
-        10,
-      ],
+      "line-width": lineWidth(confidence),
+      "line-offset": RISK_LINE_OFFSET,
+      ...(confidence === "dashed"
+        ? {
+            "line-dasharray": [
+              "match",
+              ["get", "conf"],
+              0,
+              ["literal", [1.8, 1.2]],
+              ["literal", [1, 0]],
+            ] as ExpressionSpecification,
+          }
+        : {}),
     },
   };
 }
@@ -174,13 +243,13 @@ export function addRiskLayer(
   hour: number,
   data: RiskData,
   stayHours = 1,
+  confidence: ConfidenceStyle = "thin",
 ): void {
   map.addSource(RISK_SOURCE_ID, riskSourceSpec(data));
   const sourceLayer = data.kind === "tiles" ? RISK_SOURCE_LAYER : undefined;
-  map.addLayer(
-    riskLayerSpec(hour, sourceLayer, stayHours),
-    firstLabelLayerId(map),
-  );
+  const labels = firstLabelLayerId(map);
+  map.addLayer(riskCasingSpec(sourceLayer, confidence), labels);
+  map.addLayer(riskLayerSpec(hour, sourceLayer, stayHours, confidence), labels);
 }
 
 /** Recolor the risk layer for another stay (for the time controls). */
