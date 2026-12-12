@@ -1,0 +1,2 @@
+# The repo-wide "text=auto" rule must not rewrite line endings inside glyph files.
+*.pbf binary
