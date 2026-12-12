@@ -16,6 +16,8 @@ export interface PickedPlace {
   /** The address the user chose, or "Your location". */
   label: string;
   source: "search" | "location";
+  /** For a searched address, the street it's on (so the panel can prefer that curb). */
+  street?: string;
 }
 
 export interface SearchControlOptions {

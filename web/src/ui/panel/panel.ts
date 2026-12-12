@@ -23,14 +23,21 @@ import {
   toConfidence,
 } from "./format";
 import { setHighlight } from "./highlight";
-import { metersPerPixel, nearestFeature } from "./nearest";
+import { metersPerPixel } from "./nearest";
 import { noDataKind, noDataMessage } from "./nodata";
+import { nearestPreferringStreet } from "./street";
 import "./panel.css";
 
 /** How far from a tap (in screen pixels) a block-face still counts as tapped. */
 const TAP_RADIUS_PX = 16;
 /** How far from a searched address or your location (in meters) to look for a curb. */
 const PICK_RADIUS_M = 60;
+/**
+ * For a searched address, how far to look for a curb on the address's own street. A bit
+ * wider than PICK_RADIUS_M, so a corner address opens its own street's curb even when the
+ * cross street's curb is closer to the point GeoSearch returns.
+ */
+const STREET_PICK_RADIUS_M = 90;
 
 /** Hour-of-week index (0 = Monday 00:00 NYC time), or "now" for the current NYC hour. */
 export type StayStart = number | "now";
@@ -123,15 +130,17 @@ export class SpotPanel {
    * Open the panel for the block-face nearest a place (a search result or the user's
    * location). Waits for the map to finish moving there, since only drawn block-faces
    * can be found. If no block-face is close enough, says why instead ("No data here yet"
-   * outside the covered area) and returns false.
+   * outside the covered area) and returns false. With `street` (a searched address's
+   * street), a block-face on that street is preferred over a closer cross street.
    */
-  openNearest(lng: number, lat: number): Promise<boolean> {
+  openNearest(lng: number, lat: number, street?: string): Promise<boolean> {
     const token = ++this.pickToken;
     return new Promise((resolve) => {
       this.map.once("idle", () => {
         if (token !== this.pickToken) return resolve(false);
+        const radiusM = street ? STREET_PICK_RADIUS_M : PICK_RADIUS_M;
         const radiusPx = Math.ceil(
-          PICK_RADIUS_M / metersPerPixel(lat, this.map.getZoom()),
+          radiusM / metersPerPixel(lat, this.map.getZoom()),
         );
         const point = this.map.project([lng, lat]);
         const feature = this.featureNear(
@@ -140,6 +149,7 @@ export class SpotPanel {
           point,
           radiusPx,
           PICK_RADIUS_M,
+          street,
         );
         if (feature) this.open(feature);
         else void this.showNoData(lng, lat, token);
@@ -177,13 +187,17 @@ export class SpotPanel {
     this.root.hidden = false;
   }
 
-  /** The drawn block-face nearest (lng, lat) within a square of `radiusPx` around `point`. */
+  /**
+   * The drawn block-face nearest (lng, lat) within a square of `radiusPx` around `point`.
+   * With `street`, one on that street (within STREET_PICK_RADIUS_M) wins.
+   */
   private featureNear(
     lng: number,
     lat: number,
     point: { x: number; y: number },
     radiusPx: number,
     maxMeters = Infinity,
+    street?: string,
   ): BlockFaceProps | null {
     if (!this.map.getLayer(RISK_LAYER_ID)) return null;
     const box: [PointLike, PointLike] = [
@@ -193,7 +207,14 @@ export class SpotPanel {
     const features: MapGeoJSONFeature[] = this.map.queryRenderedFeatures(box, {
       layers: [RISK_LAYER_ID],
     });
-    const nearest = nearestFeature(features, lng, lat, maxMeters);
+    const nearest = nearestPreferringStreet(
+      features,
+      lng,
+      lat,
+      street,
+      maxMeters,
+      STREET_PICK_RADIUS_M,
+    );
     return nearest ? (nearest.feature.properties as BlockFaceProps) : null;
   }
 

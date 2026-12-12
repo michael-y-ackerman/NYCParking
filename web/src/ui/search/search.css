@@ -1,6 +1,19 @@
 .search-ctrl {
+  /* Results and messages float over the time bar below instead of pushing it down.
+     MapLibre gives every control its own stacking layer (a transform), so this control
+     needs a z-index to paint above the time bar that follows it. */
+  position: relative;
+  z-index: 1;
   width: min(360px, calc(100vw - 20px));
   font-size: 15px;
+}
+
+/* On phones, leave room on the right for the About button (top-right), so it doesn't
+   cover the "use my location" button. */
+@media (max-width: 640px) {
+  .search-ctrl {
+    width: calc(100vw - 104px);
+  }
 }
 
 .search-form {
@@ -50,6 +63,15 @@
 .search-locate:focus-visible {
   outline: 2px solid #1f5fbf;
   outline-offset: -2px;
+}
+
+.search-results,
+.search-status {
+  position: absolute;
+  z-index: 1;
+  top: 100%;
+  left: 0;
+  right: 0;
 }
 
 .search-results {

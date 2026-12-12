@@ -3,6 +3,7 @@ import {
   GEOSEARCH_URL,
   parseResults,
   searchAddresses,
+  streetOf,
   titleCase,
 } from "./geosearch";
 
@@ -25,6 +26,23 @@ describe("titleCase", () => {
   });
 });
 
+describe("streetOf", () => {
+  it("prefers GeoSearch's own street", () => {
+    expect(streetOf({ name: "ZABAR'S", street: "BROADWAY" })).toBe("BROADWAY");
+  });
+
+  it("strips the house number from the name", () => {
+    expect(streetOf({ name: "200 WEST 86 STREET" })).toBe("WEST 86 STREET");
+    expect(streetOf({ name: "12-34 31 AVENUE" })).toBe("31 AVENUE");
+    expect(streetOf({ name: "15A WEST 70 STREET" })).toBe("WEST 70 STREET");
+  });
+
+  it("is undefined for places that aren't addresses", () => {
+    expect(streetOf({ name: "CENTRAL PARK" })).toBeUndefined();
+    expect(streetOf({})).toBeUndefined();
+  });
+});
+
 describe("parseResults", () => {
   it("returns label and point for each feature", () => {
     const json = {
@@ -35,6 +53,7 @@ describe("parseResults", () => {
         label: "200 West 86 Street, Manhattan",
         lng: -73.975586,
         lat: 40.787676,
+        street: "WEST 86 STREET",
       },
     ]);
   });
@@ -59,7 +78,7 @@ describe("parseResults", () => {
       ],
     };
     expect(parseResults(json)).toEqual([
-      { label: "1 Main St, Queens", lng: -73.9, lat: 40.7 },
+      { label: "1 Main St, Queens", lng: -73.9, lat: 40.7, street: "MAIN ST" },
     ]);
   });
 
