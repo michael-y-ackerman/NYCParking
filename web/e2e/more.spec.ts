@@ -3,6 +3,9 @@
 // fixed, and any console error fails the test. Assertions are on stable wording (from
 // src/ui/panel/nodata.ts), never on risk numbers, so real tiles and the sample both work.
 
+// This file runs Vite from Node; tsconfig.json only turns on the browser types.
+/// <reference types="node" />
+
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -124,6 +127,7 @@ test.describe("with the dev server", () => {
       await openApp(page);
       const button = page.getByRole("button", { name: "Use my location" });
       if (info.project.name === "phone") {
+        // TODO(follow-up): once W14 moves the button, click it on phones too.
         // On phones the About button covers this one (known bug, see the test.fail in
         // smoke.spec.ts), so press it from the keyboard instead of tapping it.
         await button.press("Enter");
