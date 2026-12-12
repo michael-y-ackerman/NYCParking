@@ -63,9 +63,6 @@ export const RISK_COLOR_STOPS: readonly [number, string][] = [
   [0.7, "#8b0a26"],
 ];
 
-/** How low-confidence estimates are told apart (conf 0 = low, 1 = medium, 2 = high). */
-export type ConfidenceStyle = "thin" | "dashed";
-
 export const RISK_CASING_LAYER_ID = "risk-casing";
 
 /** Line width by zoom: thin when zoomed out, curb-hugging thick when zoomed in. */
@@ -98,37 +95,35 @@ export const RISK_LINE_OFFSET: ExpressionSpecification = [
   0,
 ];
 
-/** Width expression; with "thin", less confident lines are narrower. */
-function lineWidth(
-  confidence: ConfidenceStyle,
-  extra: readonly number[] = [],
-): ExpressionSpecification {
+/**
+ * Line width by zoom. Less confident lines (conf 0 = low, 1 = medium) are thinner, so they
+ * read as less sure. `extra` adds a width per zoom stop (used for the outline).
+ */
+function lineWidth(extra: readonly number[] = []): ExpressionSpecification {
   return [
     "interpolate",
     ["exponential", 1.6],
     ["zoom"],
-    ...WIDTHS.flatMap(([zoom, width], i) => [
-      zoom,
-      confidence === "thin"
-        ? [
-            "match",
-            ["get", "conf"],
-            0,
-            width * 0.5 + (extra[i] ?? 0),
-            1,
-            width * 0.8 + (extra[i] ?? 0),
-            width + (extra[i] ?? 0),
-          ]
-        : width + (extra[i] ?? 0),
-    ]),
+    ...WIDTHS.flatMap(([zoom, width], i) => {
+      const add = extra[i] ?? 0;
+      return [
+        zoom,
+        [
+          "match",
+          ["get", "conf"],
+          0,
+          width * 0.5 + add,
+          1,
+          width * 0.8 + add,
+          width + add,
+        ],
+      ];
+    }),
   ] as ExpressionSpecification;
 }
 
 /** A light outline under the risk lines, so they read on the gray basemap. */
-export function riskCasingSpec(
-  sourceLayer?: string,
-  confidence: ConfidenceStyle = "thin",
-): LineLayerSpecification {
+export function riskCasingSpec(sourceLayer?: string): LineLayerSpecification {
   return {
     id: RISK_CASING_LAYER_ID,
     type: "line",
@@ -137,7 +132,7 @@ export function riskCasingSpec(
     layout: { "line-cap": "butt", "line-join": "round" },
     paint: {
       "line-color": "#ffffff",
-      "line-width": lineWidth(confidence, CASING),
+      "line-width": lineWidth(CASING),
       "line-offset": RISK_LINE_OFFSET,
     },
   };
@@ -201,7 +196,6 @@ export function riskLayerSpec(
   hour: number,
   sourceLayer?: string,
   stayHours = 1,
-  confidence: ConfidenceStyle = "thin",
 ): LineLayerSpecification {
   return {
     id: RISK_LAYER_ID,
@@ -212,19 +206,8 @@ export function riskLayerSpec(
     layout: { "line-cap": "butt", "line-join": "round" },
     paint: {
       "line-color": riskColorExpression(hour, stayHours),
-      "line-width": lineWidth(confidence),
+      "line-width": lineWidth(),
       "line-offset": RISK_LINE_OFFSET,
-      ...(confidence === "dashed"
-        ? {
-            "line-dasharray": [
-              "match",
-              ["get", "conf"],
-              0,
-              ["literal", [1.8, 1.2]],
-              ["literal", [1, 0]],
-            ] as ExpressionSpecification,
-          }
-        : {}),
     },
   };
 }
@@ -243,13 +226,12 @@ export function addRiskLayer(
   hour: number,
   data: RiskData,
   stayHours = 1,
-  confidence: ConfidenceStyle = "thin",
 ): void {
   map.addSource(RISK_SOURCE_ID, riskSourceSpec(data));
   const sourceLayer = data.kind === "tiles" ? RISK_SOURCE_LAYER : undefined;
   const labels = firstLabelLayerId(map);
-  map.addLayer(riskCasingSpec(sourceLayer, confidence), labels);
-  map.addLayer(riskLayerSpec(hour, sourceLayer, stayHours, confidence), labels);
+  map.addLayer(riskCasingSpec(sourceLayer), labels);
+  map.addLayer(riskLayerSpec(hour, sourceLayer, stayHours), labels);
 }
 
 /** Recolor the risk layer for another stay (for the time controls). */

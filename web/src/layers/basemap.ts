@@ -3,9 +3,6 @@
 import { layers, namedFlavor, type Flavor } from "@protomaps/basemaps";
 import type { LayerSpecification } from "maplibre-gl";
 
-/** "soft" keeps a little color and a few place names; "minimal" is near-white. */
-export type BasemapLook = "soft" | "minimal";
-
 /** Only these place names are kept: the ones people find their way by. */
 const PLACE_KINDS = ["station", "park"];
 
@@ -49,13 +46,11 @@ function softFlavor(): Flavor {
   };
 }
 
-/** The basemap's layers, drawing from the vector source `source`. */
-export function basemapStyle(
-  source: string,
-  look: BasemapLook,
-): LayerSpecification[] {
-  const flavor = look === "soft" ? softFlavor() : namedFlavor("white");
-  const all = layers(source, flavor, { lang: "en" }) as LayerSpecification[];
+/** The Protomaps basemap layers in a soft gray, drawing from the vector source `source`. */
+export function basemapLayers(source: string): LayerSpecification[] {
+  const all = layers(source, softFlavor(), {
+    lang: "en",
+  }) as LayerSpecification[];
   return all.map((layer) => {
     if (layer.id !== "pois" || layer.type !== "symbol" || !layer.filter) {
       return layer;
