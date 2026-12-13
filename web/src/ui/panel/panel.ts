@@ -30,7 +30,7 @@ import {
   findBlockStats,
   historySection,
 } from "./history";
-import { metersPerPixel } from "./nearest";
+import { closestPoint, metersPerPixel } from "./nearest";
 import { noDataKind, noDataMessage } from "./nodata";
 import { nearestPreferringStreet } from "./street";
 import "./panel.css";
@@ -67,11 +67,24 @@ export interface Place {
   lat: number;
 }
 
+/** A picked curb: its properties and a point on it. */
+export interface Spot {
+  props: BlockFaceProps;
+  lng: number;
+  lat: number;
+}
+
 /**
  * Told when the panel opens a block-face. `place` is where the user tapped or searched;
  * it's absent when code opened the panel (e.g. picking a spot from the nearby list).
  */
 export type OpenListener = (props: BlockFaceProps, place?: Place) => void;
+
+/** Called when the panel opens a curb (the spot) or closes (null). */
+export type SpotListener = (spot: Spot | null) => void;
+
+/** Builds extra buttons shown in the panel for a spot (W29: "I parked here", "Share"). */
+export type SpotActions = (spot: Spot) => HTMLElement[];
 
 export class SpotPanel {
   private readonly map: MapLibreMap;
@@ -82,7 +95,9 @@ export class SpotPanel {
   private readonly openListeners: OpenListener[] = [];
   private readonly clearListeners: (() => void)[] = [];
   private stay: StayTime;
-  private selected: BlockFaceProps | null = null;
+  private selected: Spot | null = null;
+  private readonly listeners = new Set<SpotListener>();
+  private actions: SpotActions | null = null;
   /** Bumped on every pick, so a slow pick never overrides a newer one. */
   private pickToken = 0;
   /** True while waiting for the block-stats tiles to load, to re-render once. */
@@ -130,7 +145,7 @@ export class SpotPanel {
         e.point,
         TAP_RADIUS_PX,
       );
-      if (feature) this.open(feature, e.lngLat);
+      if (feature) this.open(feature.props, feature, e.lngLat);
       else this.close();
     });
     // Show a hand cursor over block-faces on desktop, so they look tappable.
@@ -164,30 +179,63 @@ export class SpotPanel {
   }
 
   /**
-   * Show the panel for a block-face's properties. `place` is where the user tapped or
-   * searched; leave it out when opening from code.
+   * Show the panel for a block-face's properties, at a point on that curb (`at`).
+   * `place` is where the user tapped or searched; leave it out when opening from code.
    */
-  open(props: BlockFaceProps, place?: Place): void {
+  open(
+    props: BlockFaceProps,
+    at: { lng: number; lat: number },
+    place?: Place,
+  ): void {
     this.pickToken++;
-    this.selected = props;
+    this.selected = { props, lng: at.lng, lat: at.lat };
     setHighlight(this.map, String(props.id));
     this.render();
     this.root.hidden = false;
     this.root.scrollTop = 0;
     const where = place ? { lng: place.lng, lat: place.lat } : undefined;
     for (const listener of this.openListeners) listener(props, where);
+    this.notify();
   }
 
   close(): void {
     this.pickToken++;
+    const wasOpen = this.selected !== null;
     this.selected = null;
     this.root.hidden = true;
     setHighlight(this.map, null);
     this.clear();
+    if (wasOpen) this.notify();
   }
 
   private clear(): void {
     for (const listener of this.clearListeners) listener();
+  }
+
+  /** The curb the panel shows, or null. */
+  getSpot(): Spot | null {
+    return this.selected;
+  }
+
+  /** Listen for the panel opening a curb or closing. Returns a function that stops it. */
+  onChange(listener: SpotListener): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  /** Set the extra buttons shown for a spot, below the answer. */
+  setActions(actions: SpotActions | null): void {
+    this.actions = actions;
+    this.refresh();
+  }
+
+  /** Redraw an open panel (e.g. after something its buttons show has changed). */
+  refresh(): void {
+    if (this.selected) this.render();
+  }
+
+  private notify(): void {
+    for (const listener of this.listeners) listener(this.selected);
   }
 
   /**
@@ -215,7 +263,7 @@ export class SpotPanel {
           PICK_RADIUS_M,
           street,
         );
-        if (feature) this.open(feature, { lng, lat });
+        if (feature) this.open(feature.props, feature, { lng, lat });
         else void this.showNoData(lng, lat, token);
         resolve(feature !== null);
       });
@@ -228,7 +276,9 @@ export class SpotPanel {
     lat: number,
     token: number,
   ): Promise<void> {
+    const wasOpen = this.selected !== null;
     this.selected = null;
+    if (wasOpen) this.notify();
     setHighlight(this.map, null);
     this.clear();
     const coverage = await riskCoverage(this.map);
@@ -263,7 +313,7 @@ export class SpotPanel {
     radiusPx: number,
     maxMeters = Infinity,
     street?: string,
-  ): BlockFaceProps | null {
+  ): Spot | null {
     if (!this.map.getLayer(RISK_LAYER_ID)) return null;
     const box: [PointLike, PointLike] = [
       [point.x - radiusPx, point.y - radiusPx],
@@ -280,12 +330,22 @@ export class SpotPanel {
       maxMeters,
       STREET_PICK_RADIUS_M,
     );
-    return nearest ? (nearest.feature.properties as BlockFaceProps) : null;
+    if (!nearest) return null;
+    const [pointLng, pointLat] = closestPoint(nearest.feature, lng, lat) ?? [
+      lng,
+      lat,
+    ];
+    return {
+      props: nearest.feature.properties as BlockFaceProps,
+      lng: pointLng,
+      lat: pointLat,
+    };
   }
 
   private render(): void {
-    const props = this.selected;
-    if (!props) return;
+    const spot = this.selected;
+    if (!spot) return;
+    const props = spot.props;
     const { start: stayStart, durationHours } = this.stay;
     const startHour = startHourOf(stayStart);
     const risk = stayRisk(props, startHour, durationHours);
@@ -336,11 +396,16 @@ export class SpotPanel {
     const cost = stats ? costLine(stats, risk) : null;
     const history = stats ? historySection(stats) : null;
 
+    const actions = el("div", "spot-actions");
+    actions.append(...(this.actions?.(spot) ?? []));
+    actions.hidden = actions.childElementCount === 0;
+
     this.body.replaceChildren(
       heading,
       sub,
       answer,
       ...(cost ? [cost] : []),
+      actions,
       confidence,
       chart,
       ...(history ? [history] : []),
@@ -354,7 +419,7 @@ export class SpotPanel {
     this.waitingForStats = true;
     this.map.once("idle", () => {
       this.waitingForStats = false;
-      if (this.selected === props) this.render();
+      if (this.selected?.props === props) this.render();
     });
   }
 }

@@ -5,6 +5,7 @@ import {
   formatHourOfDay,
   formatHourOfWeek,
   formatStay,
+  nearestStay,
   selectionChanged,
   TimeState,
 } from "./selection";
@@ -113,5 +114,16 @@ describe("selectionChanged", () => {
     expect(selectionChanged(base, { ...base, startHour: 87 })).toBe(true);
     expect(selectionChanged(base, { ...base, stayHours: 2 })).toBe(true);
     expect(selectionChanged(base, { ...base, mode: "later" })).toBe(true);
+  });
+});
+
+describe("nearestStay", () => {
+  it("keeps offered lengths and snaps others to the closest", () => {
+    expect(nearestStay(2)).toBe(2);
+    expect(nearestStay(0.5)).toBe(0.5);
+    expect(nearestStay(5)).toBe(4);
+    expect(nearestStay(10)).toBe(8);
+    expect(nearestStay(100)).toBe(24);
+    expect(nearestStay(0.01)).toBe(0.25);
   });
 });

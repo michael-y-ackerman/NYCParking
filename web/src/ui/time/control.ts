@@ -5,11 +5,13 @@
 // layer and the spot panel both use the whole stay (startHour + stayHours).
 
 import type { IControl } from "maplibre-gl";
+import { HOURS_PER_WEEK } from "../../risk";
 import {
   dayOptions,
   formatHourOfDay,
   formatHourOfWeek,
   formatStay,
+  nearestStay,
   selectionChanged,
   STAY_OPTIONS,
   TimeState,
@@ -108,6 +110,26 @@ export class TimeControl implements IControl {
   /** The current choice: start hour-of-week (NYC time) and stay length in hours. */
   getSelection(): TimeSelection {
     return this.state.selection();
+  }
+
+  /**
+   * Set the choice from outside (W29: a share link or bookmark). A start hour means "later"
+   * at that day and hour; a stay length snaps to the nearest one the menu offers.
+   */
+  setSelection(choice: { start?: number | "now"; stayHours?: number }): void {
+    if (choice.start === "now") this.state.mode = "now";
+    else if (choice.start !== undefined) {
+      const hour =
+        ((Math.round(choice.start) % HOURS_PER_WEEK) + HOURS_PER_WEEK) %
+        HOURS_PER_WEEK;
+      this.state.mode = "later";
+      this.state.laterDay = Math.floor(hour / 24);
+      this.state.laterHour = hour % 24;
+    }
+    if (choice.stayHours !== undefined) {
+      this.state.stayHours = nearestStay(choice.stayHours);
+    }
+    this.update();
   }
 
   /** Listen for changes. Returns a function that stops listening. */

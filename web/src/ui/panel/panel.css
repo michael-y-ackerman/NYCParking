@@ -261,3 +261,12 @@
   font-variant-numeric: tabular-nums;
   color: #555;
 }
+
+/* Extra buttons for a spot (W29: "I parked here", "Share"). */
+.spot-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}

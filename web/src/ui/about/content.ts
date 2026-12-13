@@ -81,5 +81,7 @@ export const PRIVACY_HEADING = "Privacy";
 export const PRIVACY: string[] = [
   "Address search: what you type in the search box is sent to NYC GeoSearch, the city's free address lookup, to find matching addresses.",
   "Your location: if you tap the location button, your position is used only inside your browser to move the map. It never leaves your browser.",
-  "No accounts, no cookies, no ads and no analytics. The site only remembers, on your device, that you've closed the notice at the bottom of the map.",
+  'Your parked car: when you tap "I parked here", the spot and the time are saved only in this browser, on this device. Calendar reminders are made in your browser too. Nothing about your car is sent to us or anyone else.',
+  "Shared links: the page address holds the spot you picked, the time and how long you're staying, so a link or bookmark opens the same view. Anyone you send a link to can see that spot.",
+  "No accounts, no cookies, no ads and no analytics. Besides your parked car, the site only remembers, on your device, that you've closed the notice at the bottom of the map. To work offline it keeps a copy of its own files in your browser.",
 ];

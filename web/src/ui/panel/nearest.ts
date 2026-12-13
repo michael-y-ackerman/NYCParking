@@ -90,6 +90,47 @@ export function nearestFeature<F extends LineFeature>(
   return best;
 }
 
+/**
+ * The point on a feature's lines closest to (lng, lat), as [lng, lat], or null if it has
+ * no lines. Used to remember where a picked curb is (W29: the parked car, share links).
+ */
+export function closestPoint(
+  feature: LineFeature,
+  lng: number,
+  lat: number,
+): Position | null {
+  const kx = METERS_PER_DEGREE_LNG_AT_EQUATOR * Math.cos((lat * Math.PI) / 180);
+  const ky = METERS_PER_DEGREE_LAT;
+  let best: Position | null = null;
+  let bestD = Infinity;
+  const consider = (x: number, y: number) => {
+    const d = Math.hypot((x - lng) * kx, (y - lat) * ky);
+    if (d < bestD) {
+      bestD = d;
+      best = [x, y];
+    }
+  };
+  for (const line of linesOf(feature.geometry)) {
+    if (line.length === 1) consider(line[0][0], line[0][1]);
+    for (let i = 1; i < line.length; i++) {
+      const [ax, ay] = line[i - 1];
+      const [bx, by] = line[i];
+      const dx = (bx - ax) * kx;
+      const dy = (by - ay) * ky;
+      const len2 = dx * dx + dy * dy;
+      const t =
+        len2 === 0
+          ? 0
+          : Math.min(
+              1,
+              Math.max(0, ((lng - ax) * kx * dx + (lat - ay) * ky * dy) / len2),
+            );
+      consider(ax + t * (bx - ax), ay + t * (by - ay));
+    }
+  }
+  return best;
+}
+
 /** Ground meters covered by one screen pixel at a latitude and zoom (512 px tiles). */
 export function metersPerPixel(lat: number, zoom: number): number {
   return (

@@ -55,6 +55,8 @@ const MAX_FIT_ZOOM = 17;
 interface Origin {
   props: BlockFaceProps;
   place: Place;
+  /** A point on the user's own curb. */
+  at: Place;
 }
 
 export class NearbyFinder {
@@ -103,7 +105,7 @@ export class NearbyFinder {
     }
     if (!place) return;
     this.reset();
-    this.origin = { props, place };
+    this.origin = { props, place, at: this.panel.getSpot() ?? place };
     this.render();
   }
 
@@ -220,7 +222,8 @@ export class NearbyFinder {
   }
 
   private select(spot: NearbySpot): void {
-    this.panel.open(spot.props);
+    const [lng, lat] = spot.labelAt;
+    this.panel.open(spot.props, { lng, lat });
   }
 
   private render(loading = false): void {
@@ -294,7 +297,9 @@ export class NearbyFinder {
     if (this.selectedId !== null) {
       const back = el("button", "nearby-back", "‹ Back to your spot");
       back.type = "button";
-      back.addEventListener("click", () => this.panel.open(origin.props));
+      back.addEventListener("click", () =>
+        this.panel.open(origin.props, origin.at),
+      );
       nodes.push(back);
     }
 

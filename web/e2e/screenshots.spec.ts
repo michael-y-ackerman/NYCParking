@@ -44,3 +44,23 @@ test("@screenshots app states", async ({ page }, info) => {
   await page.waitForLoadState("networkidle");
   await shot("6-nearby");
 });
+
+test("@screenshots my car (W29)", async ({ page }, info) => {
+  await mockGeoSearch(page);
+  await openApp(page);
+  const shot = (name: string) =>
+    page.screenshot({
+      path: `e2e/screenshots/${info.project.name}-${name}.png`,
+    });
+
+  await page.getByRole("combobox", { name: /search/i }).fill("200 W 79th St");
+  await page.getByRole("option", { name: W79_RESULT.label }).click();
+  const panel = page.getByRole("region", { name: "Ticket risk for this spot" });
+  await panel.getByRole("button", { name: "I parked here" }).click();
+  await page.waitForLoadState("networkidle");
+  await shot("6-parked-panel");
+
+  await panel.getByRole("button", { name: "Close" }).click();
+  await expect(page.locator(".mycar-card")).toBeVisible();
+  await shot("7-car-card");
+});

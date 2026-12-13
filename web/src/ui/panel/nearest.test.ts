@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  closestPoint,
   distanceToLineMeters,
   metersPerPixel,
   nearestFeature,
@@ -102,5 +103,31 @@ describe("metersPerPixel", () => {
 
   it("halves with each zoom level", () => {
     expect(metersPerPixel(LAT, 16) / metersPerPixel(LAT, 17)).toBeCloseTo(2);
+  });
+});
+
+describe("closestPoint", () => {
+  const line = {
+    geometry: {
+      type: "LineString",
+      coordinates: [
+        [-73.98, 40.78],
+        [-73.97, 40.78],
+      ],
+    },
+  };
+
+  it("drops the point straight onto the line", () => {
+    const p = closestPoint(line, -73.975, 40.7801);
+    expect(p?.[0]).toBeCloseTo(-73.975, 6);
+    expect(p?.[1]).toBeCloseTo(40.78, 6);
+  });
+
+  it("clamps to the line's ends", () => {
+    expect(closestPoint(line, -73.9, 40.78)).toEqual([-73.97, 40.78]);
+  });
+
+  it("is null without lines", () => {
+    expect(closestPoint({ geometry: { type: "Point" } }, 0, 0)).toBeNull();
   });
 });
