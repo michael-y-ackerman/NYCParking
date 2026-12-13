@@ -1,0 +1,177 @@
+/* "Find a safer spot nearby" (W27), inside the spot panel, under the spot's details. */
+.nearby {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid #e3e3e3;
+}
+
+.nearby[hidden] {
+  display: none;
+}
+
+.nearby-title {
+  margin: 0;
+  font-size: 15px;
+}
+
+.nearby-choices {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.nearby-choices-label {
+  margin-right: 2px;
+  font-size: 14px;
+  color: #444;
+}
+
+.nearby-choice {
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 1px solid #1f5fbf;
+  border-radius: 18px;
+  background: #fff;
+  color: #1f5fbf;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.nearby-choice[aria-pressed="true"] {
+  background: #1f5fbf;
+  color: #fff;
+}
+
+.nearby-choice:focus-visible,
+.nearby-pick:focus-visible,
+.nearby-back:focus-visible,
+.nearby-pin:focus-visible {
+  outline: 2px solid #1f5fbf;
+  outline-offset: 2px;
+}
+
+.nearby-status {
+  margin: 10px 0 0;
+  font-size: 14px;
+  color: #333;
+}
+
+.nearby-back {
+  margin-top: 8px;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  color: #1f5fbf;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.nearby-list {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.nearby-item + .nearby-item {
+  margin-top: 6px;
+}
+
+.nearby-pick {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  padding: 8px 10px;
+  border: 1px solid #e3e3e3;
+  border-radius: 8px;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.nearby-pick:hover {
+  background: #f6f8fc;
+}
+
+.nearby-pick[aria-current="true"] {
+  border-color: #1f5fbf;
+  background: #eaf0fa;
+}
+
+.nearby-num,
+.nearby-pin {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #222;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.nearby-pick[aria-current="true"] .nearby-num,
+.nearby-pin.is-selected {
+  background: #1f5fbf;
+}
+
+.nearby-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.nearby-name {
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.nearby-meta {
+  font-size: 13px;
+  color: #555;
+}
+
+.nearby-risk {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+
+.nearby-percent {
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.1;
+}
+
+.nearby-word {
+  font-size: 12px;
+  color: #444;
+}
+
+.nearby-note {
+  margin: 10px 0 0;
+  font-size: 12px;
+  color: #666;
+}
+
+/* The numbered pins on the map. */
+.nearby-pin {
+  padding: 0;
+  border: 2px solid #fff;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 40%);
+  cursor: pointer;
+}

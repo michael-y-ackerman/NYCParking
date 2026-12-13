@@ -6,6 +6,7 @@ import { basemapLayers } from "./layers/basemap";
 import { addRiskLayer, chooseRiskData, setRiskStay } from "./layers/riskLayer";
 import "./style.css";
 import { addAbout } from "./ui/about";
+import { NearbyFinder } from "./ui/nearby";
 import { SpotPanel } from "./ui/panel";
 import { SearchControl } from "./ui/search";
 import { TimeControl, type TimeSelection } from "./ui/time";
@@ -91,6 +92,11 @@ const spotPanel = new SpotPanel(map, {
   durationHours: initial.stayHours,
 });
 time.onChange((sel) => spotPanel.update(startOf(sel), sel.stayHours));
+
+// "Find a safer spot nearby" (W27), inside the spot panel: ranks the curbs within a short
+// walk of the picked spot for the same stay. Re-ranks after the panel takes a new stay.
+const nearby = new NearbyFinder(map, spotPanel);
+time.onChange(() => nearby.update());
 
 // Address search and "use my location" (top-left). Picking a place opens the spot panel
 // for the nearest block-face, preferring the curb on the searched address's own street.

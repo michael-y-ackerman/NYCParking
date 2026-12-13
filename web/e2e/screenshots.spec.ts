@@ -36,4 +36,11 @@ test("@screenshots app states", async ({ page }, info) => {
   await page.getByRole("button", { name: "About" }).click();
   await expect(page.getByRole("dialog")).toBeVisible();
   await shot("5-about");
+  await page.keyboard.press("Escape");
+
+  // "Find a safer spot nearby" (W27): the list and the numbered pins.
+  await panel.getByRole("button", { name: "5 min" }).click();
+  await expect(page.locator(".nearby-pin").first()).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  await shot("6-nearby");
 });
