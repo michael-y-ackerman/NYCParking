@@ -1,0 +1,76 @@
+name: Download parking tickets (citywide)
+
+# Run by hand: Actions tab -> "Download parking tickets (citywide)" -> Run workflow.
+# Downloads each fiscal year (citywide), uploads it to Cloudflare R2, then deletes the
+# local copy so the runner's disk never holds more than one year at a time.
+# A year that is already in R2 is skipped, so a rerun picks up where a stop left off.
+
+on:
+  workflow_dispatch:
+    inputs:
+      years:
+        description: "Fiscal years, space separated"
+        required: false
+        default: "2027 2026 2025 2024 2023 2022 2021 2020 2019 2018 2017 2016 2015 2014"
+
+jobs:
+  download:
+    runs-on: ubuntu-latest
+    # GitHub stops any job after 6 hours. Citywide is expected to take a good part of that.
+    timeout-minutes: 350
+    env:
+      SOCRATA_APP_TOKEN: ${{ secrets.SOCRATA_APP_TOKEN }}
+      # rclone reads its R2 settings from these variables (no config file needed).
+      RCLONE_CONFIG_R2_TYPE: s3
+      RCLONE_CONFIG_R2_PROVIDER: Cloudflare
+      RCLONE_CONFIG_R2_ENV_AUTH: "false"
+      RCLONE_CONFIG_R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      RCLONE_CONFIG_R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      RCLONE_CONFIG_R2_ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+      R2_BUCKET: ${{ secrets.R2_BUCKET }}
+      R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+      # The years arrive through an env var, not pasted into the script, so the input
+      # can't be used to inject shell commands.
+      YEARS: ${{ github.event.inputs.years }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install rclone
+        run: curl -fsSL https://rclone.org/install.sh | sudo bash
+
+      - name: Check R2 access before downloading anything
+        run: |
+          if [ -z "$R2_BUCKET" ] || [ -z "$RCLONE_CONFIG_R2_ACCESS_KEY_ID" ] || [ -z "$R2_ACCOUNT_ID" ]; then
+            echo "Missing R2 secret. Check R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET."
+            exit 1
+          fi
+          rclone lsf "r2:$R2_BUCKET" > /dev/null
+          echo "R2 bucket reachable"
+
+      - name: Install the pipeline
+        working-directory: pipeline
+        run: pip install -e .
+
+      - name: Download, upload, and clean up each year
+        working-directory: pipeline
+        run: |
+          df -h /
+          for fy in $YEARS; do
+            if rclone lsf "r2:$R2_BUCKET/raw/fy=$fy/tickets.parquet" | grep -q tickets.parquet; then
+              echo "FY$fy already in R2, skipping"
+              continue
+            fi
+            python -m nycparking.fetch "$fy" --precincts
+            # A year with no rows writes no file. Skip it instead of failing the job.
+            if [ ! -f "../data/raw/fy=$fy/tickets.parquet" ]; then
+              echo "FY$fy has no file to upload (no rows), skipping"
+              continue
+            fi
+            rclone copyto "../data/raw/fy=$fy/tickets.parquet" "r2:$R2_BUCKET/raw/fy=$fy/tickets.parquet" --progress
+            rm -rf "../data/raw/fy=$fy"
+            df -h /
+          done

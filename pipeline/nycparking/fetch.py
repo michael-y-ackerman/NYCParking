@@ -44,11 +44,16 @@ def _get(url: str, params: dict[str, str], attempts: int = 5) -> requests.Respon
     return resp
 
 
-def fetch_year(fy: int, precincts: tuple[int, ...] | None) -> int:
-    """Download one fiscal year. Returns the number of rows written."""
+def fetch_year(fy: int, precincts: tuple[int, ...] | None, force: bool = False) -> int:
+    """Download one fiscal year. Returns the number of rows written (-1 if skipped)."""
     dataset = config.TICKET_DATASETS[fy]
     url = f"https://{config.SOCRATA_DOMAIN}/resource/{dataset}.csv"
     out_dir = config.RAW_DIR / f"fy={fy}"
+    out_file = out_dir / "tickets.parquet"
+    # A year is only written when every page has arrived, so an existing file is complete.
+    if out_file.exists() and not force:
+        print(f"  FY{fy}: already downloaded, skipping (use --force to redo)")
+        return -1
     tmp_dir = out_dir / "_pages"
     shutil.rmtree(tmp_dir, ignore_errors=True)
     tmp_dir.mkdir(parents=True)
@@ -71,7 +76,6 @@ def fetch_year(fy: int, precincts: tuple[int, ...] | None) -> int:
         if rows < PAGE_SIZE:
             break
 
-    out_file = out_dir / "tickets.parquet"
     if page == 0:
         print(f"  FY{fy}: no rows matched")
         shutil.rmtree(tmp_dir)
@@ -109,6 +113,9 @@ def main(argv: list[str] | None = None) -> None:
         help="NYPD precincts to keep (default: pilot area). Pass --precincts with no "
         "values for citywide.",
     )
+    parser.add_argument(
+        "--force", action="store_true", help="download again even if the year already exists"
+    )
     args = parser.parse_args(argv)
 
     unknown = [y for y in args.years if y not in config.TICKET_DATASETS]
@@ -118,8 +125,9 @@ def main(argv: list[str] | None = None) -> None:
     precincts = tuple(args.precincts) or None
     for fy in args.years:
         print(f"FY{fy} ({'precincts ' + str(precincts) if precincts else 'citywide'})")
-        n = fetch_year(fy, precincts)
-        print(f"  wrote {n:,} rows to data/raw/fy={fy}/tickets.parquet")
+        n = fetch_year(fy, precincts, force=args.force)
+        if n >= 0:
+            print(f"  wrote {n:,} rows to data/raw/fy={fy}/tickets.parquet")
 
 
 if __name__ == "__main__":
