@@ -194,7 +194,8 @@ RULE_CONFIDENCE_COLUMNS: dict[str, str] = {
     "cleaning_in_window": "DOUBLE",
     "meter_tickets": "INTEGER",  # codes 37, 38, 69
     "meter_in_window": "DOUBLE",
-    # 0 low: no signs, or the tickets contradict them; 1 medium: signs but a ticket check
-    # is weak or a rule comes from tickets only; 2 high: signs, and the tickets agree.
+    # 0 low: no signs or meters, or a check with at least 30 tickets where under half fall
+    # inside; 1 medium: a check under 90% (10+ tickets) or cleaning windows from tickets
+    # only; 2 high: otherwise (so also curbs with signs but too few tickets to check).
     "rule_conf": "SMALLINT",
 }
