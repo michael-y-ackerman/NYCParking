@@ -30,6 +30,8 @@ export interface SearchControlOptions {
 }
 
 const DEBOUNCE_MS = 250;
+/** How long a status message (e.g. "outside NYC") stays before it fades away. */
+const STATUS_MS = 6000;
 
 let nextId = 0;
 
@@ -48,6 +50,7 @@ export class SearchControl implements IControl {
   private resultsFor = "";
   private active = -1;
   private timer?: ReturnType<typeof setTimeout>;
+  private statusTimer?: ReturnType<typeof setTimeout>;
   private request?: AbortController;
 
   constructor(options: SearchControlOptions) {
@@ -116,6 +119,7 @@ export class SearchControl implements IControl {
 
   onRemove(): void {
     clearTimeout(this.timer);
+    clearTimeout(this.statusTimer);
     this.request?.abort();
     this.marker.remove();
     this.root.remove();
@@ -277,9 +281,14 @@ export class SearchControl implements IControl {
     this.options.onPick?.(place);
   }
 
+  /** Shows a message under the search box. It clears itself after a few seconds. */
   private setStatus(message: string): void {
+    clearTimeout(this.statusTimer);
     this.status.textContent = message;
     this.status.hidden = message === "";
+    if (message !== "") {
+      this.statusTimer = setTimeout(() => this.setStatus(""), STATUS_MS);
+    }
   }
 }
 
