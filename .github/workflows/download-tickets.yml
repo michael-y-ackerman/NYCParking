@@ -1,24 +1,80 @@
 name: Download parking tickets (citywide)
 
-# Run by hand: Actions tab -> "Download parking tickets (citywide)" -> Run workflow.
-# Downloads each fiscal year (citywide), uploads it to Cloudflare R2, then deletes the
-# local copy so the runner's disk never holds more than one year at a time.
-# A year that is already in R2 is skipped, so a rerun picks up where a stop left off.
+# Keeps raw tickets in Cloudflare R2 up to date, one job per fiscal year.
+#
+# - A year not yet in R2 is downloaded in full.
+# - A year still changing (the current one, and the last one until ~6 months after it
+#   ends: `fetch --open-years`) is copied down from R2 and only the batches the city
+#   added since are fetched (`fetch --update`; the city adds a batch about once a month).
+# - A finished year already in R2 is skipped: downloaded once, never again.
+#
+# Weekly run: the years still changing. By hand: Actions tab -> this workflow -> Run
+# workflow, with the years you want (leave empty for the same years as the weekly run).
+# The weekly run is off while the repo is private, to save Actions minutes.
 
 on:
   workflow_dispatch:
     inputs:
       years:
-        description: "Fiscal years, space separated"
+        description: "Fiscal years, space separated (empty: the years still changing)"
         required: false
-        default: "2027 2026 2025 2024 2023 2022 2021 2020 2019 2018 2017 2016 2015 2014"
+        default: ""
+  schedule:
+    - cron: "17 9 * * 1" # Mondays 09:17 UTC
+
+# Two runs never write the same year's file at once.
+concurrency:
+  group: download-tickets
+  cancel-in-progress: false
 
 jobs:
-  download:
+  plan:
+    if: github.event_name != 'schedule' || !github.event.repository.private
     runs-on: ubuntu-latest
-    # GitHub stops any job after 6 hours. Citywide is expected to take a good part of that.
+    outputs:
+      years: ${{ steps.years.outputs.years }}
+    env:
+      # The years arrive through an env var, not pasted into the script, so the input
+      # can't be used to inject shell commands.
+      YEARS: ${{ github.event.inputs.years }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Install the pipeline
+        run: pip install -e pipeline
+      - name: Pick the years
+        id: years
+        run: |
+          python - <<'EOF'
+          import datetime as dt, json, os
+          from nycparking import config, fetch
+          given = os.environ.get("YEARS", "").split()
+          years = [int(y) for y in given] if given else fetch.open_years(dt.date.today())
+          unknown = [y for y in years if y not in config.TICKET_DATASETS]
+          if unknown:
+              raise SystemExit(f"Unknown fiscal years {unknown}. Add the dataset to config.py.")
+          print("Years:", years)
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write(f"years={json.dumps(years)}\n")
+          EOF
+
+  download:
+    needs: plan
+    if: needs.plan.outputs.years != '[]'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false # one year failing doesn't stop the others
+      max-parallel: 3 # go easy on the city's server
+      matrix:
+        fy: ${{ fromJSON(needs.plan.outputs.years) }}
+    # GitHub stops any job after 6 hours. A citywide year is ~16M rows; the first test
+    # run managed ~2,600 rows/s, so about 1h45m.
     timeout-minutes: 350
     env:
+      FY: ${{ matrix.fy }}
+      NYCPARKING_DATA_DIR: ${{ github.workspace }}/data
       SOCRATA_APP_TOKEN: ${{ secrets.SOCRATA_APP_TOKEN }}
       # rclone reads its R2 settings from these variables (no config file needed).
       RCLONE_CONFIG_R2_TYPE: s3
@@ -29,13 +85,10 @@ jobs:
       RCLONE_CONFIG_R2_ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
       R2_BUCKET: ${{ secrets.R2_BUCKET }}
       R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
-      # The years arrive through an env var, not pasted into the script, so the input
-      # can't be used to inject shell commands.
-      YEARS: ${{ github.event.inputs.years }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
 
@@ -55,22 +108,34 @@ jobs:
         working-directory: pipeline
         run: pip install -e .
 
-      - name: Download, upload, and clean up each year
+      - name: Download or update FY${{ matrix.fy }}
         working-directory: pipeline
         run: |
           df -h /
-          for fy in $YEARS; do
-            if rclone lsf "r2:$R2_BUCKET/raw/fy=$fy/tickets.parquet" | grep -q tickets.parquet; then
-              echo "FY$fy already in R2, skipping"
-              continue
+          remote="r2:$R2_BUCKET/raw/fy=$FY/tickets.parquet"
+          file="$NYCPARKING_DATA_DIR/raw/fy=$FY/tickets.parquet"
+          mode=""
+          if rclone lsf "$remote" | grep -q tickets.parquet; then
+            if ! echo " $(python -m nycparking.fetch --open-years) " | grep -q " $FY "; then
+              echo "FY$FY is finished and already in R2, nothing to do"
+              exit 0
             fi
-            python -m nycparking.fetch "$fy" --precincts
-            # A year with no rows writes no file. Skip it instead of failing the job.
-            if [ ! -f "../data/raw/fy=$fy/tickets.parquet" ]; then
-              echo "FY$fy has no file to upload (no rows), skipping"
-              continue
-            fi
-            rclone copyto "../data/raw/fy=$fy/tickets.parquet" "r2:$R2_BUCKET/raw/fy=$fy/tickets.parquet" --progress
-            rm -rf "../data/raw/fy=$fy"
-            df -h /
+            rclone copyto "$remote" "$file"
+            mode="--update"
+          fi
+          # fetch retries each page itself. If it still stops, running it again resumes
+          # from the pages already saved on this machine.
+          for attempt in 1 2 3; do
+            python -m nycparking.fetch "$FY" $mode --precincts && break
+            if [ "$attempt" = 3 ]; then exit 1; fi
+            echo "fetch stopped, resuming in a minute (attempt $attempt of 3)"
+            sleep 60
           done
+          # A year with no rows writes no file.
+          if [ -f "$file" ]; then
+            # rclone skips the upload when the file hasn't changed.
+            rclone copyto "$file" "$remote" --progress
+          else
+            echo "FY$FY has no rows, nothing to upload"
+          fi
+          df -h /
