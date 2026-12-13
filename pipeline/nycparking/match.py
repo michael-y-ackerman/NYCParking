@@ -27,6 +27,16 @@ Tickets locate themselves in three ways, tried in this order:
    itself). Uses the map instead: the block-face on that street and side whose near
    end is within NEARBY_FT of the cross street, running in the ticket's direction; or,
    if no block-face ends there, the one passing within NEARBY_FT of it.
+
+Every street-code lookup is within the ticket's borough: DOF street codes repeat between
+boroughs (citywide about 2,000 codes are used in more than one borough). The borough
+comes from the ticket's precinct, or its county when the precinct is missing or unknown.
+
+House numbers: Queens numbers like "37-12" are stored in LION as 37012 (the part after
+the hyphen padded to three digits), so tickets are read the same way. Queens tickets
+that drop the hyphen ("3712") are tried both as written and as 37-12. Elsewhere a
+hyphen usually means a range ("152-154"), so the first number is used, with the LION
+form as a second try (a few Bronx and Staten Island streets are numbered like Queens).
 """
 
 import argparse
@@ -44,6 +54,18 @@ METHODS = ("house", "cross_streets", "intersection", "intersection_nearby")
 # intersection_nearby: how close (feet) a block-face's end must be to the cross street.
 NEARBY_FT = 250
 FT_PER_DEGREE_LAT = 364_000
+QUEENS = 4
+
+# NYPD precinct number ranges -> borough (1 Manhattan, 2 Bronx, 3 Brooklyn, 4 Queens,
+# 5 Staten Island). Ticket county codes (schema contract 1) -> borough.
+PRECINCT_BOROS: tuple[tuple[int, int, int], ...] = (
+    (1, 34, 1),
+    (40, 52, 2),
+    (60, 94, 3),
+    (100, 115, 4),
+    (120, 123, 5),
+)
+COUNTY_BOROS: dict[str, int] = {"NY": 1, "BX": 2, "K": 3, "Q": 4, "R": 5}
 
 # SQL macros: compass letter -> bearing in degrees (0 = north, 90 = east), and the
 # angle between two bearings (0-180).
@@ -71,6 +93,15 @@ def norm_name(name: str | None) -> str | None:
     return re.sub(r"[^A-Z0-9]", "", name) or None
 
 
+def boro_sql(precinct: str = "precinct", county: str = "county") -> str:
+    """SQL: a ticket's borough from its precinct, else its county (NULL if neither)."""
+    by_precinct = " ".join(
+        f"when {precinct} between {lo} and {hi} then {b}" for lo, hi, b in PRECINCT_BOROS
+    )
+    by_county = " ".join(f"when '{c}' then {b}" for c, b in COUNTY_BOROS.items())
+    return f"(case {by_precinct} else (case {county} {by_county} end) end)"
+
+
 def _connect() -> duckdb.DuckDBPyConnection:
     con = duckdb.connect()
     con.sql("install spatial; load spatial")
@@ -94,7 +125,8 @@ def prepare_blockfaces(con: duckdb.DuckDBPyConnection, source: str) -> None:
         f"""
         create or replace table bf as
         select
-            blockface_id, street_code, street, side, from_street_codes, to_street_codes,
+            blockface_id, boro, street_code, street, side, from_street_codes,
+            to_street_codes,
             low_house, high_house, segment_ids,
             low_house % 2 as parity, geometry,
             -- Walking from the 'from' end to the 'to' end, which way are you heading?
@@ -121,21 +153,37 @@ def prepare_tickets(con: duckdb.DuckDBPyConnection, source: str) -> None:
     """Table `t`: the location fields of the tickets, parsed.
 
     source: a SQL table expression with the schema.CLEAN_TICKET_COLUMNS columns.
+    house: the house number as LION stores it (see the module docstring); house_alt: a
+    second reading to try when house matches nothing (NULL if none).
     """
+    hyphen = "'^([0-9]+)-+([0-9]+)[A-Z]?$'"
     con.sql(
         f"""
         create or replace table t as
+        with p as (
+            select *, {boro_sql()} as boro,
+                try_cast(regexp_extract(house_number, '^[0-9]+') as integer) as lead,
+                try_cast(regexp_extract(house_number, {hyphen}, 1) as integer) * 1000
+                    + try_cast(regexp_extract(house_number, {hyphen}, 2) as integer)
+                    as lion_form
+            from {source}
+        )
         select
-            summons_number, fiscal_year, street_name, street_code1, street_code2,
+            summons_number, fiscal_year, boro, street_name, street_code1, street_code2,
             street_code3, coalesce(front_or_opposite, 'F') as fo, intersecting_street,
-            try_cast(regexp_extract(house_number, '^[0-9]+') as integer) as house,
+            case when boro = {QUEENS} and lion_form is not null then lion_form else lead end
+                as house,
+            case when boro <> {QUEENS} then lion_form
+                 when lion_form is null and regexp_full_match(house_number, '[0-9]{{3,5}}')
+                     then lead // 100 * 1000 + lead % 100
+            end as house_alt,
             -- Intersection tickets: side of the street, and where from the cross street.
             case when house_number in ('N', 'S', 'E', 'W') then house_number end as i_side,
             nullif(regexp_extract(intersecting_street, '^[0-9]+ ?ft ([NSEW])/', 1), '')
                 as i_dir,
             norm_name(nullif(regexp_extract(intersecting_street, '/of (.*)$', 1), ''))
                 as i_cross
-        from {source}
+        from p
         """
     )
     # Fill a missing street code from the street name, using the code most tickets
@@ -144,13 +192,14 @@ def prepare_tickets(con: duckdb.DuckDBPyConnection, source: str) -> None:
         """
         create or replace table t as
         with names as (
-            select street_name, street_code1 as code
+            select boro, street_name, street_code1 as code
             from t where street_code1 is not null and street_name is not null
-            group by street_name, street_code1
-            qualify row_number() over (partition by street_name order by count(*) desc) = 1
+            group by boro, street_name, street_code1
+            qualify row_number() over (
+                partition by boro, street_name order by count(*) desc, street_code1) = 1
         )
         select t.* replace (coalesce(t.street_code1, names.code) as street_code1)
-        from t left join names using (street_name)
+        from t left join names using (boro, street_name)
         """
     )
     # Street names -> codes, for the cross street of intersection tickets: the
@@ -159,9 +208,9 @@ def prepare_tickets(con: duckdb.DuckDBPyConnection, source: str) -> None:
     con.sql(
         """
         create or replace table street_names as
-        select distinct street_code, norm_name(street) as key from bf
+        select distinct boro, street_code, norm_name(street) as key from bf
         union
-        select street_code1, norm_name(street_name) from t
+        select boro, street_code1, norm_name(street_name) from t
         where street_code1 is not null and norm_name(street_name) is not null
         group by all having count(*) >= 3
         """
@@ -177,20 +226,25 @@ def match(con: duckdb.DuckDBPyConnection) -> None:
     con.sql(
         """
         create or replace table m_house as
+        with th as (
+            select *, false as alt from t where house is not null and fo <> 'I'
+            union all
+            select * replace (house_alt as house), true from t
+            where house_alt is not null and fo <> 'I'
+        )
         select t.summons_number,
             case when t.fo = 'O' then bf.opposite_id else bf.blockface_id end as blockface_id
-        from t join bf
-            on bf.street_code = t.street_code1
+        from th t join bf
+            on bf.boro = t.boro and bf.street_code = t.street_code1
             and t.house between bf.low_house and bf.high_house
             -- Odd/even says the side, except where the other side has no numbers (a
             -- park): there, buildings use both, e.g. 50 and 55 Riverside Dr.
             and (t.house % 2 = bf.parity or not bf.opposite_has_houses)
-        where t.fo <> 'I'
-        -- Overlapping ranges: prefer the same odd/even, then the block whose cross
-        -- streets agree with the ticket.
+        -- The ticket's main reading of the house number first. Overlapping ranges:
+        -- prefer the same odd/even, then the block whose cross streets agree.
         qualify row_number() over (
             partition by t.summons_number
-            order by (t.house % 2 = bf.parity) desc,
+            order by t.alt, (t.house % 2 = bf.parity) desc,
                 (list_contains(bf.from_street_codes, t.street_code2)
                       or list_contains(bf.to_street_codes, t.street_code2))::int
                    + (list_contains(bf.from_street_codes, t.street_code3)
@@ -210,7 +264,7 @@ def match(con: duckdb.DuckDBPyConnection) -> None:
             select t.summons_number, t.fo, t.house, bf.blockface_id, bf.parity,
                 bf.opposite_id
             from t join bf
-                on bf.street_code = t.street_code1
+                on bf.boro = t.boro and bf.street_code = t.street_code1
                 and ((list_contains(bf.from_street_codes, t.street_code2)
                       and list_contains(bf.to_street_codes, t.street_code3))
                   or (list_contains(bf.from_street_codes, t.street_code3)
@@ -241,17 +295,18 @@ def match(con: duckdb.DuckDBPyConnection) -> None:
         with cross_codes as (
             -- Cross street names are cut to 10 characters: match by prefix.
             select distinct t.summons_number, s.street_code as cross_code
-            from t join street_names s on starts_with(s.key, t.i_cross)
+            from t join street_names s
+                on s.boro = t.boro and starts_with(s.key, t.i_cross)
             where t.fo = 'I' and length(t.i_cross) >= 3
         ),
         ends as (
             -- Each block-face end, and the way you head walking away from that end
             -- along the block.
-            select blockface_id, street_code, heading, unnest(from_street_codes) as code,
-                heading as away
+            select blockface_id, boro, street_code, heading,
+                unnest(from_street_codes) as code, heading as away
             from bf
             union all
-            select blockface_id, street_code, heading, unnest(to_street_codes),
+            select blockface_id, boro, street_code, heading, unnest(to_street_codes),
                 heading + 180
             from bf
         )
@@ -262,7 +317,8 @@ def match(con: duckdb.DuckDBPyConnection) -> None:
         from t
         join cross_codes c using (summons_number)
         join ends e
-            on e.street_code = t.street_code1 and e.code = c.cross_code
+            on e.boro = t.boro and e.street_code = t.street_code1
+            and e.code = c.cross_code
             and angle_diff(e.heading + 90, letter_deg(t.i_side)) < 90
             and angle_diff(e.away, letter_deg(t.i_dir)) < 90
         where t.fo = 'I'
@@ -279,13 +335,15 @@ def match(con: duckdb.DuckDBPyConnection) -> None:
         f"""
         create or replace table m_near as
         with todo as (
-            select t.summons_number, t.street_code1, t.i_side, t.i_dir, s.street_code as code
-            from t join street_names s on starts_with(s.key, t.i_cross)
+            select t.summons_number, t.boro, t.street_code1, t.i_side, t.i_dir,
+                s.street_code as code
+            from t join street_names s
+                on s.boro = t.boro and starts_with(s.key, t.i_cross)
             where t.fo = 'I' and length(t.i_cross) >= 3
                 and t.summons_number not in (select summons_number from m_inter)
         ),
         cross_geom as (
-            select street_code, st_union_agg(geometry) as geom from bf group by 1
+            select boro, street_code, st_union_agg(geometry) as geom from bf group by all
         ),
         cand as (
             select todo.summons_number, todo.i_dir, b.blockface_id,
@@ -294,9 +352,9 @@ def match(con: duckdb.DuckDBPyConnection) -> None:
                 st_distance(st_endpoint(b.geometry), c.geom) as d_end,
                 st_startpoint(b.geometry) as s, st_endpoint(b.geometry) as e
             from todo
-            join bf b on b.street_code = todo.street_code1
+            join bf b on b.boro = todo.boro and b.street_code = todo.street_code1
                 and angle_diff(b.heading + 90, letter_deg(todo.i_side)) < 90
-            join cross_geom c on c.street_code = todo.code
+            join cross_geom c on c.boro = todo.boro and c.street_code = todo.code
         ),
         ends as (
             select summons_number, i_dir, blockface_id, d_line, least(d_start, d_end) as d,
@@ -358,7 +416,7 @@ def block_only(con: duckdb.DuckDBPyConnection) -> None:
         create or replace table blk_codes as
         select todo.summons_number, bf.blockface_id
         from blk_todo todo join bf
-            on bf.street_code = todo.street_code1
+            on bf.boro = todo.boro and bf.street_code = todo.street_code1
             and ((list_contains(bf.from_street_codes, todo.street_code2)
                   and list_contains(bf.to_street_codes, todo.street_code3))
               or (list_contains(bf.from_street_codes, todo.street_code3)
@@ -369,7 +427,7 @@ def block_only(con: duckdb.DuckDBPyConnection) -> None:
         -- 20-character window, so a number at its very end may be cut ("WEST 10[5]").
         create or replace table blk_text as
         with parsed as (
-            select summons_number, street_code1,
+            select summons_number, boro, street_code1,
                 regexp_extract(intersecting_street, '([NSEW])/O ', 1) as dir,
                 norm_name(regexp_replace(regexp_replace(
                     regexp_extract(intersecting_street, '[NSEW]/O (.*)$', 1),
@@ -388,25 +446,26 @@ def block_only(con: duckdb.DuckDBPyConnection) -> None:
                    raw_key) as cross_key
             from parsed
         )
-        select distinct k.summons_number, k.street_code1, k.dir, s.street_code as code
+        select distinct k.summons_number, k.boro, k.street_code1, k.dir, s.street_code as code
         from keyed k join street_names s
-            on starts_with(s.key, k.cross_key)
-            or (length(s.key) >= 6 and starts_with(k.cross_key, s.key))
+            on s.boro = k.boro
+            and (starts_with(s.key, k.cross_key)
+                 or (length(s.key) >= 6 and starts_with(k.cross_key, s.key)))
         where length(k.raw_key) >= 3 and s.street_code <> k.street_code1;
 
         -- Block ends at the cross street, running the ticket's way from it.
         create or replace table blk_ends as
         with ends as (
-            select blockface_id, street_code, unnest(from_street_codes) as code,
+            select blockface_id, boro, street_code, unnest(from_street_codes) as code,
                 heading as away
             from bf
             union all
-            select blockface_id, street_code, unnest(to_street_codes), heading + 180
+            select blockface_id, boro, street_code, unnest(to_street_codes), heading + 180
             from bf
         )
         select distinct c.summons_number, e.blockface_id
         from blk_text c join ends e
-            on e.street_code = c.street_code1 and e.code = c.code
+            on e.boro = c.boro and e.street_code = c.street_code1 and e.code = c.code
             and angle_diff(e.away, letter_deg(c.dir)) < 90;
         """
     )
@@ -421,7 +480,7 @@ def block_only(con: duckdb.DuckDBPyConnection) -> None:
             where summons_number not in (select summons_number from blk_ends)
         ),
         cross_geom as (
-            select street_code, st_union_agg(geometry) as geom from bf group by 1
+            select boro, street_code, st_union_agg(geometry) as geom from bf group by all
         ),
         cand as (
             select todo.summons_number, todo.dir, b.blockface_id, b.opposite_id,
@@ -430,8 +489,8 @@ def block_only(con: duckdb.DuckDBPyConnection) -> None:
                 st_distance(st_endpoint(b.geometry), c.geom) as d_end,
                 st_startpoint(b.geometry) as s, st_endpoint(b.geometry) as e
             from todo
-            join bf b on b.street_code = todo.street_code1
-            join cross_geom c on c.street_code = todo.code
+            join bf b on b.boro = todo.boro and b.street_code = todo.street_code1
+            join cross_geom c on c.boro = todo.boro and c.street_code = todo.code
         ),
         ends as (
             select summons_number, dir, blockface_id, opposite_id, d_line,
