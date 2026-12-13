@@ -1,3 +1,5 @@
+import io
+import json
 from datetime import date, datetime, timedelta
 
 import duckdb
@@ -11,15 +13,22 @@ DAYS = [START + timedelta(days=i) for i in range(52 * 7)]
 MON_9 = 9  # hour of the week: Monday 09:00
 
 
-def _con(tickets, blockfaces) -> duckdb.DuckDBPyConnection:
+def _con(tickets, blockfaces, precinct: int = 20) -> duckdb.DuckDBPyConnection:
+    """tickets: (summons, issued_at, agent, blockface_id), all in `precinct`.
+    blockfaces: (blockface_id, street_code, precinct), or with the borough first."""
     con = duckdb.connect()
     con.sql("create table tk (summons_number varchar, issued_at timestamp, "
-            "issuer_code varchar, blockface_id varchar)")  # fmt: skip
-    con.executemany("insert into tk values (?, ?, ?, ?)", tickets)
+            "issuer_code varchar, blockface_id varchar, precinct smallint)")  # fmt: skip
+    con.executemany("insert into tk values (?, ?, ?, ?, ?)", [(*t, precinct) for t in tickets])
     con.sql("create table days (day date)")
     con.executemany("insert into days values (?)", [(d,) for d in DAYS])
-    con.sql("create table bf (blockface_id varchar, street_code integer, precinct smallint)")
-    con.executemany("insert into bf values (?, ?, ?)", blockfaces)
+    con.sql(
+        "create table bf (boro smallint, blockface_id varchar, street_code integer, "
+        "precinct smallint)"
+    )
+    con.executemany(
+        "insert into bf values (?, ?, ?, ?)", [b if len(b) == 4 else (1, *b) for b in blockfaces]
+    )
     model.estimate(con)
     return con
 
@@ -86,7 +95,15 @@ def test_confidence(con):
     assert conf["empty"] == 0
     assert conf["quiet"] == 0
     assert conf["busy"] >= 1
-    assert conf["outside"] == 0  # curb outside the pilot precincts: capped at low
+    # Curb in precinct 18, with no precinct-18 tickets in the data (a download of the
+    # pilot precincts only): capped at low.
+    assert conf["outside"] == 0
+
+
+def test_confidence_not_capped_where_the_precinct_was_downloaded():
+    tickets = _weekly("outside", MON_9, 52)
+    con = _con(tickets + [("x", datetime(2024, 3, 4, 9), "A", "outside")], [("outside", 2, 18)], 18)
+    assert dict(con.sql("select blockface_id, conf from conf").fetchall())["outside"] >= 1
 
 
 def test_recent_data_counts_more():
@@ -98,34 +115,45 @@ def test_recent_data_counts_more():
     assert p_recent > p_old
 
 
-def test_features_follow_the_risk_contract(con):
-    line = {"type": "LineString", "coordinates": [[-73.98, 40.78], [-73.979, 40.781]]}
-    source = {
-        "type": "FeatureCollection",
-        "features": [
-            {
-                "type": "Feature",
-                "geometry": line,
-                "properties": {
-                    "blockface_id": bf,
-                    "street": "W 1st St",
-                    "from_street": "A Ave",
-                    "to_street": "B Ave",
-                    "side": "N",
-                },
-            }
-            for bf in ("busy", "quiet", "empty", "outside")
-        ],
-    }
-    data = model.features(con, source)
+def test_geojson_follows_the_risk_contract(con, monkeypatch):
+    con.sql("install spatial; load spatial")
+    con.sql(
+        "create or replace table bf as select *, 'W 1st St' as street, 'A Ave' as from_street, "
+        "'B Ave' as to_street, 'N' as side, "
+        "st_geomfromtext('LINESTRING(-73.98 40.78, -73.9790000001 40.781)') as geometry from bf"
+    )
+    monkeypatch.setattr(model, "BATCH", 3)  # more than one batch
+    out = io.StringIO()
+    assert model.write_geojson(con, out) == 4
+    data = json.loads(out.getvalue())
     fixed = {k for k in schema.RISK_PROPERTIES if k != "h{n}"}
     hourly = {f"h{n}" for n in range(schema.HOURS_PER_WEEK)}
-    assert len(data["features"]) == 4
+    assert data["type"] == "FeatureCollection"
+    assert [f["properties"]["id"] for f in data["features"]] == [
+        "busy",
+        "empty",
+        "outside",
+        "quiet",
+    ]
     for f in data["features"]:
         props = f["properties"]
+        assert list(props)[:6] == ["id", "street", "from_street", "to_street", "side", "conf"]
         assert set(props) == fixed | hourly
         assert props["conf"] in (0, 1, 2)
         assert all(0 <= props[h] <= 1 for h in hourly)
+        assert f["geometry"] == {
+            "type": "LineString",
+            "coordinates": [[-73.98, 40.78], [-73.979, 40.781]],
+        }
+
+
+def test_street_profile_is_per_borough():
+    # Street code 1 in two boroughs: a busy Manhattan street and a quiet Brooklyn one.
+    # An empty block-face borrows only from its own borough's street.
+    tickets = _weekly("mn_busy", MON_9, 52)
+    blockfaces = [(1, "mn_busy", 1, 20), (1, "mn_empty", 1, 20), (3, "bk_empty", 1, 20)]
+    con = _con(tickets, blockfaces)
+    assert _p(con, "mn_empty", MON_9) > 2 * _p(con, "bk_empty", MON_9)
 
 
 def test_visits_same_minute_tickets_stay_in_their_visit():
@@ -144,9 +172,11 @@ def _write_year(tmp_path, fy: int, tickets: list[tuple[str, datetime]]) -> None:
     con = duckdb.connect()
     con.sql(
         "create table t (summons_number varchar, fiscal_year smallint, issued_at timestamp, "
-        "issuer_code varchar, violation_code smallint)"
+        "issuer_code varchar, violation_code smallint, precinct smallint)"
     )
-    con.executemany("insert into t values (?, ?, ?, 'A', 21)", [(s, fy, at) for s, at in tickets])
+    con.executemany(
+        "insert into t values (?, ?, ?, 'A', 21, 20)", [(s, fy, at) for s, at in tickets]
+    )
     for folder, name, select in (
         ("tickets", "tickets", "*"),
         ("matches", "matches", "summons_number, 'a' as blockface_id"),
@@ -162,7 +192,10 @@ def test_load_reads_a_june_day_from_both_years(tmp_path, monkeypatch):
     _write_year(tmp_path, 2026, [("early", june), ("new", datetime(2025, 7, 2, 9, 0))])
     bf = tmp_path / "blockfaces.parquet"
     duckdb.connect().sql(
-        f"copy (select 'a' as blockface_id, 1 as street_code, 20 as precinct) "
+        "install spatial; load spatial; "
+        f"copy (select 'a' as blockface_id, 1 as boro, 1 as street_code, 20 as precinct, "
+        "'W 1st St' as street, null as from_street, null as to_street, 'N' as side, "
+        "st_geomfromtext('LINESTRING(0 0, 1 1)') as geometry) "
         f"to '{bf.as_posix()}' (format parquet)"
     )
     monkeypatch.setattr(model, "TICKETS_DIR", tmp_path / "tickets")

@@ -17,6 +17,17 @@ BLOCKFACES = [
     ("S1", 1, "W 1st St", "S", [11710], [], 1, 9, ["S1"], [(X0, 40.78005), (X1, 40.78005)]),
     ("S2", 2, "W 2nd St", "S", [11710], [], 1, 9, ["S2"], [(X0, 40.78105), (X1, 40.78105)]),
 ]  # fmt: skip
+# Other boroughs (boro, then as above). DOF street codes repeat between boroughs: a
+# Brooklyn street with Amsterdam Ave's code and the same house numbers (IDs sorting
+# first, so a match that ignores the borough picks them). Queens numbers as LION stores
+# them: 25-01 -> 25001.
+KE, KW, QE, QW = -73.95995, -73.96005, -73.91995, -73.92005
+OTHER_BLOCKFACES = [
+    (3, "0K_E", 11710, "Bk Ave", "E", [5], [6], 100, 120, ["K"], [(KE, 40.6801), (KE, 40.6809)]),
+    (3, "0K_W", 11710, "Bk Ave", "W", [6], [5], 101, 121, ["K"], [(KW, 40.6809), (KW, 40.6801)]),
+    (4, "Q_E", 64290, "Stw", "E", [7], [8], 25000, 25098, ["Q"], [(QE, 40.7601), (QE, 40.7609)]),
+    (4, "Q_W", 64290, "Stw", "W", [8], [7], 25001, 25099, ["Q"], [(QW, 40.7609), (QW, 40.7601)]),
+]  # fmt: skip
 
 # summons, street_name, code1, code2, code3, front_or_opposite, house_number, intersecting
 TICKETS = [
@@ -40,6 +51,18 @@ TICKETS = [
     ("free_nothing_south", "AMSTERDAM AVE", None, None, None, None, None, "VE 5' S/O WEST 1"),
     ("free_cut_number", "AMSTERDAM AVE", None, None, None, None, None, "VE 100' S/O WEST 10"),
 ]
+# Other boroughs: precinct, county, then as above.
+OTHER_TICKETS = [
+    (78, "K", "bk_house", "BK AVE", 11710, None, None, "F", "104", None),
+    (78, "K", "bk_name_only", "BK AVE", None, None, None, "F", "103", None),
+    (114, "Q", "q_hyphen", "STEINWAY ST", 64290, None, None, "F", "25-18", None),
+    (114, "Q", "q_no_hyphen", "STEINWAY ST", 64290, None, None, "F", "2519", None),
+    (114, "Q", "q_letter", "STEINWAY ST", 64290, None, None, "F", "25-12A", None),
+    (114, "Q", "q_double_hyphen", "STEINWAY ST", 64290, None, None, "O", "25--12", None),
+    (None, "Q", "q_county_only", "STEINWAY ST", 64290, None, None, "F", "25-18", None),
+    (114, "NY", "q_precinct_wins", "STEINWAY ST", 64290, None, None, "F", "25-18", None),
+    (None, None, "no_borough", "AMSTERDAM AVE", 11710, 1, 2, "F", "104", None),
+]
 
 EXPECTED = {
     "house_front": ("A_E", "house"),
@@ -60,6 +83,15 @@ EXPECTED = {
     "free_north_2": (None, None),
     "free_nothing_south": (None, None),
     "free_cut_number": (None, None),
+    "bk_house": ("0K_E", "house"),
+    "bk_name_only": ("0K_W", "house"),  # code filled in from the Brooklyn tickets' name
+    "q_hyphen": ("Q_E", "house"),
+    "q_no_hyphen": ("Q_W", "house"),  # read as 25-19
+    "q_letter": ("Q_E", "house"),
+    "q_double_hyphen": ("Q_W", "house"),  # 25-12, opposite
+    "q_county_only": ("Q_E", "house"),
+    "q_precinct_wins": ("Q_E", "house"),
+    "no_borough": (None, None),
 }
 
 # block_only: the curbs each side-less ticket could be on.
@@ -74,23 +106,28 @@ EXPECTED_BLOCK = {
 def con():
     con = match._connect()
     rows = []
-    for bid, code, street, side, fc, tc, lo, hi, segs, line in BLOCKFACES:
+    for boro, bid, code, street, side, fc, tc, lo, hi, segs, line in [
+        (1, *b) for b in BLOCKFACES
+    ] + OTHER_BLOCKFACES:
         wkt = "LINESTRING(" + ", ".join(f"{x} {y}" for x, y in line) + ")"
-        rows.append((bid, code, street, side, fc, tc, lo, hi, segs, wkt))
+        rows.append((boro, bid, code, street, side, fc, tc, lo, hi, segs, wkt))
     con.sql(
-        "create table bf_src (blockface_id varchar, street_code integer, street varchar, "
+        "create table bf_src (boro smallint, blockface_id varchar, street_code integer, "
+        "street varchar, "
         "side varchar, from_street_codes integer[], to_street_codes integer[], "
         "low_house integer, high_house integer, segment_ids varchar[], wkt varchar)"
     )
-    con.executemany("insert into bf_src values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
+    con.executemany("insert into bf_src values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
     con.sql(
-        "create table tk_src (summons_number varchar, fiscal_year smallint, "
+        "create table tk_src (precinct smallint, county varchar, "
+        "summons_number varchar, fiscal_year smallint, "
         "street_name varchar, street_code1 integer, street_code2 integer, "
         "street_code3 integer, front_or_opposite varchar, house_number varchar, "
         "intersecting_street varchar)"
     )
     con.executemany(
-        "insert into tk_src values (?, 2026, ?, ?, ?, ?, ?, ?, ?)", [list(t) for t in TICKETS]
+        "insert into tk_src values (?, ?, ?, 2026, ?, ?, ?, ?, ?, ?, ?)",
+        [[20, "NY", *t] for t in TICKETS] + [list(t) for t in OTHER_TICKETS],
     )
     match.prepare_blockfaces(
         con, "(select * exclude (wkt), st_geomfromtext(wkt) as geometry from bf_src)"
@@ -102,7 +139,7 @@ def con():
 
 def test_every_ticket_gets_one_row(con):
     rows = con.sql("select summons_number from m").fetchall()
-    assert sorted(r[0] for r in rows) == sorted(t[0] for t in TICKETS)
+    assert sorted(r[0] for r in rows) == sorted(EXPECTED)
 
 
 @pytest.mark.parametrize("summons", [t[0] for t in TICKETS])
