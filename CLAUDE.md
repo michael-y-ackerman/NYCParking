@@ -31,7 +31,7 @@ Several agents may work on this repo at the same time. Each takes one task from 
 - Data downloads are slow (about 4.5 minutes per UWS year without an app token). Reuse what's in `data/raw/` and don't re-download.
 - Subagent models: Haiku for searching, reading, git and status checks; Sonnet for normal coding; Opus only for design or something Sonnet failed at.
 - Subagent reports: under 150 words.
-- Run at most 3 task agents at once.
+- Run at most 5 task agents at once.
 
 ## Merging a task branch (main session, when the user says e.g. "merge task/d1")
 

@@ -197,15 +197,16 @@ v0's `h_n` is one number per hour for "an agent who writes tickets comes by". Th
 
 ### Next steps: getting it all online (in order, written 2026-12-13)
 
-Each step says who does it. To start an agent, open a new terminal and run `cd C:\Users\michael\projects\NYCParking`, then the command shown, and tell it *"Do task X from the task board."* When an agent says it's finished, tell the main session *"merge task/x"*. At most 3 agents at once.
+Each step says who does it. To start an agent, open a new terminal and run `cd C:\Users\michael\projects\NYCParking`, then the command shown, and tell it *"Do task X from the task board."* When an agent says it's finished, tell the main session *"merge task/x"*. At most 5 agents at once.
 
 1. **You (about 10 minutes):**
    - [ ] In Cloudflare, create an API token with *Cloudflare Pages: Edit* and *Workers R2 Storage: Edit*. Save it on GitHub as the repo secret `CLOUDFLARE_API_TOKEN` (repo → Settings → Secrets and variables → Actions), the same way as `SOCRATA_APP_TOKEN`.
    - [ ] Decide how merged work reaches GitHub. Claude can't run `git push` (blocked in your settings). Either click **Sync** in VS Code after each merge, or tell Claude to allow pushing.
-2. **Start 3 agents at once.** None of these needs anything from you, so they can run before step 1 is done:
+2. **Start 4 agents at once.** None of these needs anything from you, so they can run before step 1 is done:
    - [ ] C1, download only new tickets: `claude --worktree task-c1 --model sonnet`
    - [ ] C2, pipeline works citywide: `claude --worktree task-c2 --model sonnet`
    - [ ] R1, parking rules from DOT signs: `claude --worktree task-r1 --model sonnet`
+   - [ ] W6 + W22, the website: color legend and phone layout. `claude --worktree task-w6 --model sonnet`, then tell it *"Do tasks W6 and W22 from the task board."*
    - [ ] H1, site online (needs step 1's token): `claude --worktree task-h1 --model sonnet`, when one of the three above is done.
 3. **Main session:** merge each one as it finishes. After H1 is merged and pushed, the site is live, and every push updates it.
 4. **Start 2 agents:**
