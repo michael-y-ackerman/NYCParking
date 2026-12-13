@@ -14,6 +14,7 @@ Project details live in PROJECT.md. Don't read it all: read only your task's row
 - Secrets go in `.env` (gitignored). `.env.example` lists the variable names.
 - After finishing each task, give a short plain-English summary: what you did, what you changed, and anything I need to check or decide.
 - **Make obvious fixes yourself; don't ask.** Bring the user only real choices, with a recommendation.
+- **Add new tasks yourself; don't propose them.** When you find work worth a task, add it to the task board (task agents: under **New tasks** in your notes file) in the board's format, with a priority (P1–P3) and a scope (MVP or Nice). Then tell the user what you added.
 - **Never leave an open question only in chat.** The user may close the session or skim the summary. Anything deferred, undecided, or needing a later check or action goes in **Open issues** in PROJECT.md (task agents: put them under **Follow-ups** in your `notes/<task-id>.md`). Write what it is, why it matters, and what would settle it or when to revisit it.
 
 ## Working as one of several parallel agents
@@ -27,7 +28,7 @@ Several agents may work on this repo at the same time. Each takes one task from 
 - **Don't edit PROJECT.md or CLAUDE.md** in a task branch, since every agent would conflict there. Instead, write `notes/<task-id>.md` (e.g. `notes/D1.md`) and commit it on your branch. List anything PROJECT.md should gain: findings, decisions made or needed, stack changes, and the task board/roadmap update. Keep it short; whoever merges folds it into PROJECT.md and deletes it.
 - **Before finishing:** lint, format and tests pass for everything you touched. Commit on your branch with a clear message. Don't merge into `main` or push; the user merges.
 - **Follow-ups go in the notes file, not just the report.** End `notes/<task-id>.md` with a **Follow-ups** list: each open issue, finding for another task, or proposed contract change. Also leave a `TODO(follow-up):` comment at the relevant code, if there is one. This way nothing is lost if the chat is closed.
-- **Final report:** the branch name, what was done, how it was verified, anything left over or blocked, and anything the user needs to decide. Propose any new tasks in the task board's format, with a priority (P1–P3) and a scope (MVP or Nice).
+- **Final report:** the branch name, what was done, how it was verified, anything left over or blocked, and anything the user needs to decide. List the new tasks you added to your notes file.
 - Data downloads are slow (about 4.5 minutes per UWS year without an app token). Reuse what's in `data/raw/` and don't re-download.
 - Subagent models: Haiku for searching, reading, git and status checks; Sonnet for normal coding; Opus only for design or something Sonnet failed at.
 - Subagent reports: under 150 words.
@@ -39,7 +40,7 @@ Worktrees started with `claude --worktree <name>` live under `.claude/worktrees/
 
 1. Review `git log main..<branch>` and `git diff main...<branch>`. Check that it stayed in its task's folders, didn't change a contract silently, and didn't commit data or secrets.
 2. Merge into `main` with `git merge --no-ff <branch>`, then run lint, format check and tests for both `pipeline/` and `web/`. On conflicts, resolve them and explain the resolution to the user.
-3. Update PROJECT.md: move the task's row, marked **Done**, from the task board to the end of the Done tasks table in HISTORY.md, move tasks whose dependencies are now met to **Ready**, and fold in the branch's `notes/<task-id>.md` (and anything else from the agent's report). Add new tasks it proposes (with priority and scope; renumber if the ID is already taken) and copy every item under its **Follow-ups** into **Open issues** (or onto the task board), unless it was already resolved. Move any Open issues the branch resolves to HISTORY.md. Then `git rm` the notes file and commit.
+3. Update PROJECT.md: move the task's row, marked **Done**, from the task board to the end of the Done tasks table in HISTORY.md, move tasks whose dependencies are now met to **Ready**, and fold in the branch's `notes/<task-id>.md` (and anything else from the agent's report). Add its new tasks to the board without asking (renumber if the ID is already taken) and copy every item under its **Follow-ups** into **Open issues** (or onto the task board), unless it was already resolved. Move any Open issues the branch resolves to HISTORY.md. Then `git rm` the notes file and commit.
 4. Clean up: `git worktree remove <path>` and `git branch -d <branch>`.
 5. Give the user a short summary and suggest the next tasks to start: Ready tasks, MVP before Nice, P1 first.
 
