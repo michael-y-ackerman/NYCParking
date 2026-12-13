@@ -49,10 +49,31 @@ export interface StayTime {
   durationHours: number;
 }
 
+/** The hour-of-week a stay starts at, reading the clock for "now". */
+export function startHourOf(start: StayStart): number {
+  return start === "now" ? hourOfWeek(new Date()) : start;
+}
+
+/** A point on the map, e.g. where the user tapped or the address they searched. */
+export interface Place {
+  lng: number;
+  lat: number;
+}
+
+/**
+ * Told when the panel opens a block-face. `place` is where the user tapped or searched;
+ * it's absent when code opened the panel (e.g. picking a spot from the nearby list).
+ */
+export type OpenListener = (props: BlockFaceProps, place?: Place) => void;
+
 export class SpotPanel {
   private readonly map: MapLibreMap;
   private readonly root: HTMLElement;
   private readonly body: HTMLElement;
+  /** Under the spot's details: other features (W27 nearby spots) fill this. */
+  readonly extra: HTMLElement;
+  private readonly openListeners: OpenListener[] = [];
+  private readonly clearListeners: (() => void)[] = [];
   private stay: StayTime;
   private selected: BlockFaceProps | null = null;
   /** Bumped on every pick, so a slow pick never overrides a newer one. */
@@ -78,7 +99,10 @@ export class SpotPanel {
     this.body.className = "spot-body";
     this.body.setAttribute("aria-live", "polite");
 
-    this.root.append(close, this.body);
+    this.extra = document.createElement("div");
+    this.extra.className = "spot-extra";
+
+    this.root.append(close, this.body, this.extra);
     document.body.append(this.root);
 
     this.root.addEventListener("keydown", (e) => {
@@ -92,7 +116,7 @@ export class SpotPanel {
         e.point,
         TAP_RADIUS_PX,
       );
-      if (feature) this.open(feature);
+      if (feature) this.open(feature, e.lngLat);
       else this.close();
     });
     // Show a hand cursor over block-faces on desktop, so they look tappable.
@@ -110,13 +134,34 @@ export class SpotPanel {
     if (this.selected) this.render();
   }
 
-  /** Show the panel for a block-face's properties. */
-  open(props: BlockFaceProps): void {
+  /** The stay the panel is showing. */
+  getStay(): StayTime {
+    return this.stay;
+  }
+
+  /** Call `listener` whenever the panel opens a block-face. */
+  onOpen(listener: OpenListener): void {
+    this.openListeners.push(listener);
+  }
+
+  /** Call `listener` when the panel closes or no longer shows a block-face. */
+  onClear(listener: () => void): void {
+    this.clearListeners.push(listener);
+  }
+
+  /**
+   * Show the panel for a block-face's properties. `place` is where the user tapped or
+   * searched; leave it out when opening from code.
+   */
+  open(props: BlockFaceProps, place?: Place): void {
     this.pickToken++;
     this.selected = props;
     setHighlight(this.map, String(props.id));
     this.render();
     this.root.hidden = false;
+    this.root.scrollTop = 0;
+    const where = place ? { lng: place.lng, lat: place.lat } : undefined;
+    for (const listener of this.openListeners) listener(props, where);
   }
 
   close(): void {
@@ -124,6 +169,11 @@ export class SpotPanel {
     this.selected = null;
     this.root.hidden = true;
     setHighlight(this.map, null);
+    this.clear();
+  }
+
+  private clear(): void {
+    for (const listener of this.clearListeners) listener();
   }
 
   /**
@@ -151,7 +201,7 @@ export class SpotPanel {
           PICK_RADIUS_M,
           street,
         );
-        if (feature) this.open(feature);
+        if (feature) this.open(feature, { lng, lat });
         else void this.showNoData(lng, lat, token);
         resolve(feature !== null);
       });
@@ -166,6 +216,7 @@ export class SpotPanel {
   ): Promise<void> {
     this.selected = null;
     setHighlight(this.map, null);
+    this.clear();
     const coverage = await riskCoverage(this.map);
     if (token !== this.pickToken) return;
     const message = noDataMessage(noDataKind(coverage, lng, lat));
@@ -222,7 +273,7 @@ export class SpotPanel {
     const props = this.selected;
     if (!props) return;
     const { start: stayStart, durationHours } = this.stay;
-    const startHour = stayStart === "now" ? hourOfWeek(new Date()) : stayStart;
+    const startHour = startHourOf(stayStart);
     const risk = stayRisk(props, startHour, durationHours);
     const conf = toConfidence(props.conf);
     const { title, between } = describeBlockFace(props);

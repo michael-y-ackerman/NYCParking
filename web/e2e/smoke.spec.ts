@@ -71,7 +71,7 @@ test("searching an address drops a pin and opens the spot panel", async ({
 
   await expect(page.locator(".maplibregl-marker")).toBeVisible();
   await expect(panel(page)).toBeVisible();
-  await expect(panel(page).getByRole("heading")).not.toBeEmpty();
+  await expect(panel(page).getByRole("heading", { level: 2 })).not.toBeEmpty();
   await expect(panel(page).locator(".spot-percent")).toHaveText(/^[<>]?\d+%$/);
 });
 
@@ -88,7 +88,7 @@ test("tapping a block-face opens the panel with a percentage", async ({
   page,
 }) => {
   await tapBlockFace(page);
-  await expect(panel(page).getByRole("heading")).not.toBeEmpty();
+  await expect(panel(page).getByRole("heading", { level: 2 })).not.toBeEmpty();
   await expect(panel(page).locator(".spot-percent")).toHaveText(/^[<>]?\d+%$/);
   await expect(panel(page).locator(".spot-context")).toContainText(
     "starting now",

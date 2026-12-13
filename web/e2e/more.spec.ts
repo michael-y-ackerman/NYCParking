@@ -83,7 +83,7 @@ test.describe("with the dev server", () => {
     await searchAndPick(page, "1 Prospect Park West");
 
     await expect(page.locator(".maplibregl-marker")).toBeVisible();
-    await expect(panel(page).getByRole("heading")).toHaveText(
+    await expect(panel(page).getByRole("heading", { level: 2 })).toHaveText(
       "No data here yet",
     );
     await expect(panel(page)).toContainText("Upper West Side");
@@ -105,7 +105,7 @@ test.describe("with the dev server", () => {
     await openApp(page);
     await searchAndPick(page, "Great Lawn");
 
-    await expect(panel(page).getByRole("heading")).toHaveText(
+    await expect(panel(page).getByRole("heading", { level: 2 })).toHaveText(
       "No street with data right here",
     );
     await expect(panel(page)).toContainText("Tap a colored street line");
@@ -129,7 +129,9 @@ test.describe("with the dev server", () => {
 
       await expect(page.locator(".maplibregl-marker")).toBeVisible();
       await expect(panel(page)).toBeVisible();
-      await expect(panel(page).getByRole("heading")).not.toBeEmpty();
+      await expect(
+        panel(page).getByRole("heading", { level: 2 }),
+      ).not.toBeEmpty();
       await expect(panel(page).locator(".spot-percent")).toHaveText(percent);
       // The search box shows no error status.
       await expect(

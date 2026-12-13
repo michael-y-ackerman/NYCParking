@@ -27,7 +27,7 @@ function isPosition(value: unknown): value is Position {
 }
 
 /** The lines of a LineString or MultiLineString; other geometry types give none. */
-function linesOf(geometry: LineFeature["geometry"]): Position[][] {
+export function linesOf(geometry: LineFeature["geometry"]): Position[][] {
   const coords = geometry.coordinates;
   if (!Array.isArray(coords)) return [];
   if (geometry.type === "LineString") return [coords.filter(isPosition)];
