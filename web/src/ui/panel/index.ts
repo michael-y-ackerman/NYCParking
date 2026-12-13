@@ -1,2 +1,8 @@
 export { SpotPanel } from "./panel";
-export type { StayStart, StayTime } from "./panel";
+export type {
+  Spot,
+  SpotActions,
+  SpotListener,
+  StayStart,
+  StayTime,
+} from "./panel";

@@ -229,6 +229,29 @@ test("the production build loads the map and risk layer", async ({
     await expect(panel(page).locator(".spot-percent")).toHaveText(percent);
 
     expect(errors, "console errors").toEqual([]);
+
+    // W29, installable app: the manifest names its icons, the service worker takes over,
+    // and the app shell opens again with the network off (the map tiles don't).
+    const manifest = await (
+      await page.request.get(`${base}/manifest.webmanifest`)
+    ).json();
+    expect(manifest.display).toBe("standalone");
+    for (const icon of manifest.icons) {
+      expect((await page.request.get(`${base}${icon.src}`)).ok()).toBe(true);
+    }
+    await expect
+      .poll(() => page.evaluate(() => !!navigator.serviceWorker.controller), {
+        timeout: 15_000,
+      })
+      .toBe(true);
+    await page.context().setOffline(true);
+    try {
+      await page.reload();
+      await expect(page.locator("canvas.maplibregl-canvas")).toBeVisible();
+      await expect(page.getByRole("button", { name: "Now" })).toBeVisible();
+    } finally {
+      await page.context().setOffline(false);
+    }
   } finally {
     if (server) {
       const exited = finished(server);

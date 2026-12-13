@@ -1,0 +1,113 @@
+/* "My car" card (bottom-left, above the notice) and the panel's park/share buttons. */
+
+.maplibregl-ctrl.mycar-card {
+  max-width: min(340px, calc(100vw - 64px));
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 1px 6px rgb(0 0 0 / 25%);
+  font-size: 14px;
+  line-height: 1.35;
+  color: #1a1a1a;
+}
+
+.mycar-card[hidden] {
+  display: none;
+}
+
+.mycar-label {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #1f5fbf;
+}
+
+.mycar-title {
+  font-weight: 600;
+}
+
+.mycar-meta,
+.mycar-risk {
+  color: #444;
+}
+
+.mycar-ahead {
+  margin-top: 2px;
+  font-weight: 600;
+}
+
+.mycar-ahead-now {
+  color: #b3261e;
+}
+
+.mycar-ahead-at {
+  color: #8a4b00;
+}
+
+.mycar-ahead-none {
+  color: #2e6b30;
+}
+
+.mycar-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.mycar-primary,
+.mycar-secondary {
+  padding: 7px 10px;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.mycar-primary {
+  border: 0;
+  background: #1f5fbf;
+  color: #fff;
+}
+
+.mycar-primary:hover {
+  background: #194f9f;
+}
+
+.mycar-secondary {
+  border: 1px solid #c6d3e8;
+  background: #fff;
+  color: #1f5fbf;
+}
+
+.mycar-secondary:hover {
+  background: #f0f4fb;
+}
+
+.mycar-primary:focus-visible,
+.mycar-secondary:focus-visible {
+  outline: 2px solid #1f5fbf;
+  outline-offset: 2px;
+}
+
+/* In the panel's actions row the row sets the spacing. */
+.spot-actions .spot-action {
+  margin-top: 0;
+}
+
+.spot-actions .mycar-secondary {
+  padding: 10px 14px;
+  font-size: 15px;
+}
+
+.mycar-here {
+  font-weight: 600;
+  color: #1f5fbf;
+}
+
+.mycar-status {
+  font-size: 13px;
+  color: #2e6b30;
+}

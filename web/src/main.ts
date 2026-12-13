@@ -6,12 +6,21 @@ import { basemapLayers } from "./layers/basemap";
 import { addRiskLayer, chooseRiskData, setRiskStay } from "./layers/riskLayer";
 import "./style.css";
 import { addAbout } from "./ui/about";
+import { MyCar } from "./ui/mycar";
 import { SpotPanel } from "./ui/panel";
 import { SearchControl } from "./ui/search";
 import { TimeControl, type TimeSelection } from "./ui/time";
+import { DEFAULT_STAY_HOURS } from "./ui/time/selection";
+import { readView, writeView } from "./url";
 
 // Upper West Side, our pilot area.
 const UWS_CENTER: [number, number] = [-73.9754, 40.787];
+
+// A link or bookmark may name a spot, time and stay (W29; see url.ts).
+const linked = readView(window.location.search);
+
+/** How far in a linked spot opens, close enough to tell the two curbs apart. */
+const SPOT_ZOOM = 17;
 
 // The five boroughs' outer edges; users can't pan or zoom out past these.
 // Parts of New Jersey still show across the Hudson. Hiding them needs a mask (post-MVP).
@@ -50,8 +59,8 @@ addProtocol("pmtiles", protocol.tile);
 
 const map = new MapLibreMap({
   container: "map",
-  center: UWS_CENTER,
-  zoom: 14.5,
+  center: linked.spot ? [linked.spot.lng, linked.spot.lat] : UWS_CENTER,
+  zoom: linked.spot ? SPOT_ZOOM : 14.5,
   minZoom: 11,
   maxBounds: NYC_BOUNDS,
   style: {
@@ -73,6 +82,9 @@ const map = new MapLibreMap({
 // "Now" or a later day and hour, plus how long you're staying. Added to the map below,
 // under the search box.
 const time = new TimeControl();
+if (linked.start !== "now" || linked.stay !== undefined) {
+  time.setSelection({ start: linked.start, stayHours: linked.stay });
+}
 
 // Risk colors for the whole chosen stay (start hour in NYC time + length); recolor when the
 // choice changes.
@@ -80,6 +92,14 @@ map.on("load", () => {
   const { startHour, stayHours } = time.getSelection();
   addRiskLayer(map, startHour, riskData, stayHours);
   time.onChange((sel) => setRiskStay(map, sel.startHour, sel.stayHours));
+  // Reopen a linked spot once its curbs are drawn.
+  if (linked.spot) {
+    void spotPanel.openNearest(
+      linked.spot.lng,
+      linked.spot.lat,
+      linked.spot.street,
+    );
+  }
 });
 
 // Tap a block-face to see the ticket risk for the chosen stay there.
@@ -91,6 +111,30 @@ const spotPanel = new SpotPanel(map, {
   durationHours: initial.stayHours,
 });
 time.onChange((sel) => spotPanel.update(startOf(sel), sel.stayHours));
+
+// Keep the page address in step with the spot, time and stay, so it can be shared or
+// bookmarked. replaceState: no new history entry per tap.
+function syncUrl(): void {
+  const spot = spotPanel.getSpot();
+  const sel = time.getSelection();
+  const search = writeView(window.location.search, {
+    spot: spot
+      ? {
+          lat: spot.lat,
+          lng: spot.lng,
+          street: String(spot.props.street ?? "") || undefined,
+        }
+      : undefined,
+    start: sel.mode === "now" ? "now" : sel.startHour,
+    stay: sel.stayHours === DEFAULT_STAY_HOURS ? undefined : sel.stayHours,
+  });
+  if (search !== window.location.search) {
+    const { pathname, hash } = window.location;
+    history.replaceState(history.state, "", `${pathname}${search}${hash}`);
+  }
+}
+spotPanel.onChange(syncUrl);
+time.onChange(syncUrl);
 
 // Address search and "use my location" (top-left). Picking a place opens the spot panel
 // for the nearest block-face, preferring the curb on the searched address's own street.
@@ -109,3 +153,32 @@ map.addControl(time, "top-left");
 
 // About button (top-right) and a one-line disclaimer until the user closes it.
 addAbout(map);
+
+// "I parked here" in the spot panel, and a card for the parked car (W29). Added after the
+// notice so it stacks above it (bottom corners stack upward).
+map.addControl(
+  new MyCar(map, spotPanel, {
+    shareUrl: () => {
+      syncUrl();
+      return window.location.href;
+    },
+  }),
+  "bottom-left",
+);
+
+// Installable app with an offline app shell (W29). Production only: in dev a service worker
+// would serve stale files.
+if (import.meta.env.PROD && "serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker
+      .register(`${import.meta.env.BASE_URL}sw.js`)
+      .then(() => navigator.serviceWorker.ready)
+      .then((reg) =>
+        // Files index.html doesn't name, for the offline copy (see public/sw.js).
+        reg.active?.postMessage({ type: "cache", urls: [maplibreWorkerUrl] }),
+      )
+      .catch(() => {
+        // No offline mode, but the site works as usual.
+      });
+  });
+}

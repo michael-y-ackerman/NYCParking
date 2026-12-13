@@ -203,3 +203,12 @@
   outline: 2px solid #1f5fbf;
   outline-offset: 2px;
 }
+
+/* Extra buttons for a spot (W29: "I parked here", "Share"). */
+.spot-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}

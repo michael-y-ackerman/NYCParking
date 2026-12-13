@@ -23,6 +23,15 @@ export const STAY_OPTIONS: readonly number[] = [
 
 export const DEFAULT_STAY_HOURS = 1;
 
+/** The offered stay length closest to `hours` (the shorter one on a tie). */
+export function nearestStay(hours: number): number {
+  let best = STAY_OPTIONS[0];
+  for (const option of STAY_OPTIONS) {
+    if (Math.abs(option - hours) < Math.abs(best - hours)) best = option;
+  }
+  return best;
+}
+
 const DAY_NAMES = [
   "Monday",
   "Tuesday",
