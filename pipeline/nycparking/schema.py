@@ -132,3 +132,41 @@ BLOCK_ONLY_COLUMNS: dict[str, str] = {
     "fiscal_year": "SMALLINT",
     "blockface_id": "VARCHAR",  # a candidate curb: BLOCKFACE_COLUMNS.blockface_id
 }
+
+# ---------------------------------------------------------------------------
+# 6. Block stats: why a block-face is risky (W28). One feature per block-face, the same
+#    LineString as in contracts 2 and 3, delivered to the web app's spot panel.
+#    Written by `python -m nycparking.blockstats` as data/processed/blockstats/
+#    blockstats.geojson, then tiled to data/tiles/blockstats.pmtiles (source layer
+#    "blockstats"), a second file next to the risk tiles so the risk contract stays as
+#    it is. web/src/blockstats.ts mirrors this.
+#    Tickets counted are the risk model's: matched tickets plus the side-less street
+#    cleaning tickets it puts on a curb (contract 5), on every day (holidays included).
+#    Fines are today's DOF fines (fines.py) for every ticket, old ones included.
+#    Vector tiles can't hold null: a null property is absent from the tiles.
+# ---------------------------------------------------------------------------
+BLOCKSTATS_SOURCE_LAYER = "blockstats"
+BLOCKSTATS_TOP_TYPES = 4  # type1 ... type4
+
+BLOCKSTATS_PROPERTIES: dict[str, str] = {
+    "id": "string: block-face ID, as in contract 2",
+    "years": "string: the fiscal years the counts come from, comma-separated, e.g. '2016,2026'",
+    "n": "integer: tickets on this curb in those years",
+    "per_year": "number: tickets per year (n / years of data), 1 decimal",
+    # Comparison area: the curb's precinct, or the whole data set if the precinct has
+    # fewer than blockstats.MIN_AREA_CURBS curbs in it.
+    "area_per_year": "number: average tickets per year of the curbs in the comparison area",
+    "rank": "integer 0-100: percent of curbs in the comparison area with fewer tickets a year",
+    "zone": "string: 'M96' (Manhattan, 96th St and below: some fines are higher) or 'other'",
+    "fine": "integer or null: average fine in dollars of this curb's tickets for parking at "
+    "the curb (not fines.NOT_CURB_PARKING: paperwork, double parking, commercial-vehicle "
+    "rules); null if it has none",
+    # Plus, for k = 1 ... BLOCKSTATS_TOP_TYPES, the most ticketed types first (fines.TYPES);
+    # absent when the curb has fewer types:
+    "type{k}": "string: ticket type in plain words, e.g. 'Street cleaning'",
+    "type{k}_n": "integer: tickets of that type",
+    "type{k}_fine": "integer or null: their average fine in dollars",
+    # Plus when the tickets were written, NYC local time:
+    "dow{d}": "integer: tickets on weekday d, 0 = Monday ... 6 = Sunday",
+    "hod{h}": "integer: tickets in clock hour h, 0 = midnight-1 AM ... 23 = 11 PM-midnight",
+}

@@ -71,7 +71,7 @@ test("searching an address drops a pin and opens the spot panel", async ({
 
   await expect(page.locator(".maplibregl-marker")).toBeVisible();
   await expect(panel(page)).toBeVisible();
-  await expect(panel(page).getByRole("heading")).not.toBeEmpty();
+  await expect(panel(page).getByRole("heading", { level: 2 })).not.toBeEmpty();
   await expect(panel(page).locator(".spot-percent")).toHaveText(/^[<>]?\d+%$/);
 });
 
@@ -88,10 +88,18 @@ test("tapping a block-face opens the panel with a percentage", async ({
   page,
 }) => {
   await tapBlockFace(page);
-  await expect(panel(page).getByRole("heading")).not.toBeEmpty();
+  await expect(panel(page).getByRole("heading", { level: 2 })).not.toBeEmpty();
   await expect(panel(page).locator(".spot-percent")).toHaveText(/^[<>]?\d+%$/);
   await expect(panel(page).locator(".spot-context")).toContainText(
     "starting now",
+  );
+  // Ticket history and fines (W28), from the block-stats tiles.
+  await expect(panel(page).locator(".spot-history")).toContainText(
+    "Ticket history here",
+  );
+  await expect(panel(page).locator(".spot-types li").first()).toBeVisible();
+  await expect(panel(page).locator(".spot-cost")).toContainText(
+    "Expected cost: about",
   );
 
   // Tapping the close button hides it again.

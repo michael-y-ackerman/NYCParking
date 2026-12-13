@@ -203,3 +203,61 @@
   outline: 2px solid #1f5fbf;
   outline-offset: 2px;
 }
+
+/* Expected cost of the stay and ticket history (W28). */
+.spot-cost {
+  margin: 10px 0 0;
+  font-size: 14px;
+  color: #444;
+}
+
+.spot-cost strong {
+  color: #222;
+}
+
+.spot-history {
+  margin: 14px 0 0;
+  padding-top: 10px;
+  border-top: 1px solid #e5e5e5;
+  font-size: 14px;
+  color: #333;
+}
+
+.spot-history p {
+  margin: 6px 0 0;
+}
+
+.spot-history-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.spot-history-label {
+  color: #555;
+}
+
+.spot-types {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.spot-types li {
+  display: flex;
+  gap: 8px;
+  padding: 2px 0;
+}
+
+.spot-type-name {
+  flex: 1;
+}
+
+.spot-type-share,
+.spot-type-fine {
+  flex: none;
+  min-width: 3em;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: #555;
+}

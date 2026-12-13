@@ -86,10 +86,17 @@ map.on("load", () => {
 const startOf = (sel: TimeSelection) =>
   sel.mode === "now" ? "now" : sel.startHour;
 const initial = time.getSelection();
-const spotPanel = new SpotPanel(map, {
-  start: startOf(initial),
-  durationHours: initial.stayHours,
-});
+// Ticket history and fines per curb (W28): a second tiles file next to the risk tiles,
+// from data/tiles in dev, R2 in production (set VITE_BLOCKSTATS_URL).
+const blockStatsUrl = new URL(
+  import.meta.env.VITE_BLOCKSTATS_URL || "/tiles/blockstats.pmtiles",
+  window.location.href,
+).href;
+const spotPanel = new SpotPanel(
+  map,
+  { start: startOf(initial), durationHours: initial.stayHours },
+  blockStatsUrl,
+);
 time.onChange((sel) => spotPanel.update(startOf(sel), sel.stayHours));
 
 // Address search and "use my location" (top-left). Picking a place opens the spot panel

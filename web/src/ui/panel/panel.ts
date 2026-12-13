@@ -23,6 +23,13 @@ import {
   toConfidence,
 } from "./format";
 import { setHighlight } from "./highlight";
+import {
+  addBlockStats,
+  blockStatsLoading,
+  costLine,
+  findBlockStats,
+  historySection,
+} from "./history";
 import { metersPerPixel } from "./nearest";
 import { noDataKind, noDataMessage } from "./nodata";
 import { nearestPreferringStreet } from "./street";
@@ -57,10 +64,17 @@ export class SpotPanel {
   private selected: BlockFaceProps | null = null;
   /** Bumped on every pick, so a slow pick never overrides a newer one. */
   private pickToken = 0;
+  /** True while waiting for the block-stats tiles to load, to re-render once. */
+  private waitingForStats = false;
 
-  constructor(map: MapLibreMap, stay: StayTime) {
+  /**
+   * @param statsUrl absolute URL of the block-stats .pmtiles file (ticket history and
+   *   fines, W28). Without it the panel shows no history section.
+   */
+  constructor(map: MapLibreMap, stay: StayTime, statsUrl?: string) {
     this.map = map;
     this.stay = stay;
+    if (statsUrl) addBlockStats(map, statsUrl);
 
     this.root = document.createElement("section");
     this.root.className = "spot-panel";
@@ -265,7 +279,32 @@ export class SpotPanel {
       "Estimate from past tickets. Not a guarantee.",
     );
 
-    this.body.replaceChildren(heading, sub, answer, confidence, chart, note);
+    // Ticket history and fines (W28), from the block-stats tiles.
+    const stats = findBlockStats(this.map, String(props.id));
+    if (!stats) this.renderWhenStatsLoad(props);
+    const cost = stats ? costLine(stats, risk) : null;
+    const history = stats ? historySection(stats) : null;
+
+    this.body.replaceChildren(
+      heading,
+      sub,
+      answer,
+      ...(cost ? [cost] : []),
+      confidence,
+      chart,
+      ...(history ? [history] : []),
+      note,
+    );
+  }
+
+  /** If the block-stats tiles are still loading, render again once the map is idle. */
+  private renderWhenStatsLoad(props: BlockFaceProps): void {
+    if (this.waitingForStats || !blockStatsLoading(this.map)) return;
+    this.waitingForStats = true;
+    this.map.once("idle", () => {
+      this.waitingForStats = false;
+      if (this.selected === props) this.render();
+    });
   }
 }
 
