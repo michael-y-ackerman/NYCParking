@@ -132,3 +132,69 @@ BLOCK_ONLY_COLUMNS: dict[str, str] = {
     "fiscal_year": "SMALLINT",
     "blockface_id": "VARCHAR",  # a candidate curb: BLOCKFACE_COLUMNS.blockface_id
 }
+
+# ---------------------------------------------------------------------------
+# 6. Parking rules per block-face: data/processed/rules/
+#    Written by `python -m nycparking.rules` (R1) from DOT's parking signs and meters.
+#    Read by the risk model (M6) and pattern exploration (E1).
+#    Times are NYC local, weekday 0 = Monday. A rule is in force in its windows, in its
+#    months (NULL = all year), and only on school days if school_days. Holidays aren't
+#    applied here: see holidays.py.
+#    Rule kinds: 'cleaning' (street cleaning), 'no_parking', 'no_standing' (also bus
+#    stops, hotel loading, fire zones), 'no_stopping', 'meter' (pay, up to limit_min),
+#    'time_limit' (free, up to limit_min), 'commercial' (commercial vehicles only:
+#    truck loading, commercial meters), 'reserved' (authorized vehicles, taxis,
+#    carshare, EV charging, ... only).
+#    One curb can carry several rules along its length (a bus stop at the corner, a
+#    school zone in the middle): coverage says how much of the curb each one covers.
+# ---------------------------------------------------------------------------
+RULES_FILE = "rules.parquet"
+RULE_COLUMNS: dict[str, str] = {
+    # name: DuckDB type
+    "blockface_id": "VARCHAR",  # BLOCKFACE_COLUMNS.blockface_id
+    "rule_id": "INTEGER",  # unique in the file; joins calendar rows to their rule
+    "kind": "VARCHAR",  # see the rule kinds above
+    # Weekly windows: weekday 0-6, minutes from midnight, start < end <= 1440. A window
+    # past midnight is split at midnight into two rows of the list.
+    "windows": "STRUCT(weekday SMALLINT, start_min SMALLINT, end_min SMALLINT)[]",
+    "limit_min": "SMALLINT",  # time limit for 'meter', 'time_limit', commercial meters
+    "months": "SMALLINT[]",  # 1-12 when seasonal; NULL = all year
+    "school_days": "BOOLEAN",  # only on school days (windows hold Monday-Friday)
+    "tow_away": "BOOLEAN",  # the sign says tow-away zone (rare in DOT's data)
+    "coverage": "DOUBLE",  # share of the curb's length the rule covers, 0-1
+    "n_signs": "SMALLINT",  # signs (or meters) it was read from; 0 for 'tickets'
+    # Where it came from: 'signs', 'meters' (meter hours where no meter sign was
+    # matched; coverage assumed 1), 'tickets' (cleaning windows inferred from cleaning
+    # tickets where the curb has no cleaning sign; whole hours, coverage assumed 1).
+    "source": "VARCHAR",
+    "text": "VARCHAR",  # one sign's text (or meter hours), cleaned, for display/debugging
+}
+
+RULE_CALENDAR_FILE = "calendar.parquet"
+RULE_CALENDAR_COLUMNS: dict[str, str] = {
+    # The rules by hour of the week: one row per rule and hour it's in force in.
+    "blockface_id": "VARCHAR",
+    "rule_id": "INTEGER",  # RULE_COLUMNS.rule_id (months, school_days, ... are there)
+    "kind": "VARCHAR",
+    "hour_of_week": "SMALLINT",  # 0-167, as HOURS_PER_WEEK
+    "minutes": "SMALLINT",  # 1-60: minutes of the hour the rule is in force
+    "coverage": "DOUBLE",  # RULE_COLUMNS.coverage
+    "source": "VARCHAR",  # RULE_COLUMNS.source
+}
+
+RULE_CONFIDENCE_FILE = "confidence.parquet"
+RULE_CONFIDENCE_COLUMNS: dict[str, str] = {
+    # One row per block-face in BLOCKFACE_COLUMNS, with or without rules.
+    "blockface_id": "VARCHAR",
+    "n_signs": "SMALLINT",  # parking-rule signs matched to the curb
+    "n_meters": "SMALLINT",  # active meters matched to the curb
+    # Ticket checks (rules.CHECK_YEAR): tickets of that type on the curb, and the share
+    # written while a sign or meter rule of that kind was in force (NULL if none).
+    "cleaning_tickets": "INTEGER",  # code 21
+    "cleaning_in_window": "DOUBLE",
+    "meter_tickets": "INTEGER",  # codes 37, 38, 69
+    "meter_in_window": "DOUBLE",
+    # 0 low: no signs, or the tickets contradict them; 1 medium: signs but a ticket check
+    # is weak or a rule comes from tickets only; 2 high: signs, and the tickets agree.
+    "rule_conf": "SMALLINT",
+}
