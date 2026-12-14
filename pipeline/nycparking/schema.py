@@ -138,8 +138,9 @@ BLOCK_ONLY_COLUMNS: dict[str, str] = {
 #    Written by `python -m nycparking.rules` (R1) from DOT's parking signs and meters.
 #    Read by the risk model (M6) and pattern exploration (E1).
 #    Times are NYC local, weekday 0 = Monday. A rule is in force in its windows, in its
-#    months (NULL = all year), and only on school days if school_days. Holidays aren't
-#    applied here: see holidays.py.
+#    months (NULL = all year), and only on school days if school_days. Neither holidays
+#    nor the school calendar is applied to the files: see holidays.py and
+#    school_calendar.py (school_day).
 #    Rule kinds: 'cleaning' (street cleaning), 'no_parking', 'no_standing' (also bus
 #    stops, hotel loading, fire zones), 'no_stopping', 'meter' (pay, up to limit_min),
 #    'time_limit' (free, up to limit_min), 'commercial' (commercial vehicles only:

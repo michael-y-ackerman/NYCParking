@@ -288,3 +288,16 @@ def test_build_writes_contract_6(files):
     assert conf == {"A_E": 2, "A_W": 2, "S1": 0}
     assert summary["with_sign_rules"] == 2
     assert summary["no_rules"] == 1
+
+
+def test_school_day_rule_not_in_force_when_schools_are_closed():
+    con = duckdb.connect()
+    school = Rule("no_standing", ((0, 420, 960),), school_days=True)
+    rules._windows_table(con, [rules.CurbRule("A", school, 1.0, 1, "signs", "")])
+    con.sql(
+        "create temp table tickets as select 'A' as blockface_id, 14 as code, day::date as day, "
+        "0 as weekday, 600 as minute, month(day::date) as month "
+        "from (values ('2026-03-02'), ('2026-04-06')) v(day)"  # school day, spring recess
+    )
+    rules._table(con, "school_off", [{"day": "2026-04-06"}], {"day": "DATE"})
+    assert rules.ticket_checks(con)["no_standing"]["A"] == (2, 0.5)
