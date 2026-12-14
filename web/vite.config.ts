@@ -17,8 +17,8 @@ function mainCheckout(): string {
   }
 }
 
-// Map files (*.pmtiles) live in data/tiles, which is gitignored and too big to bundle.
-// In dev we serve them at /tiles/*. Production serves them from Cloudflare R2 instead.
+// Map files (*.pmtiles) you build live in data/tiles, which is gitignored. The app reads
+// Cloudflare R2 (src/tiles.ts); this serves the local ones at /tiles/* for testing.
 const TILES_DIR = resolve(
   process.env.NYCPARKING_DATA_DIR ?? resolve(mainCheckout(), "data"),
   "tiles",

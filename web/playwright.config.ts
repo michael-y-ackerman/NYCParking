@@ -11,6 +11,15 @@ import { defineConfig, devices } from "@playwright/test";
 declare const process: { env: Record<string, string | undefined> };
 const PORT = Number(process.env.E2E_PORT ?? 5199);
 
+// The tests read the map files built on this machine, not the public bucket, so they run
+// offline. Set on process.env so the dev server and the test's own build both get them.
+Object.assign(process.env, {
+  VITE_BASEMAP_URL: "/tiles/nyc-basemap.pmtiles",
+  VITE_RISK_TILES_URL: "/tiles/risk.pmtiles",
+  VITE_BLOCKSTATS_URL: "/tiles/blockstats.pmtiles",
+  VITE_CURB_TILES_URL: "/tiles/curb.pmtiles",
+});
+
 export default defineConfig({
   testDir: "e2e",
   outputDir: "e2e/test-results",

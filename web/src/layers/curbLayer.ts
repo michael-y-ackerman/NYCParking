@@ -9,6 +9,7 @@ import {
   type CurbPointKind,
 } from "../curb";
 import { RISK_MIN_ZOOM } from "../risk";
+import { CURB_TILES_URL } from "../tiles";
 
 export const CURB_SOURCE_ID = "curb";
 export const CURB_LINES_LAYER_ID = "curb-hidden";
@@ -77,12 +78,8 @@ export function badgeSvg(kind: CurbPointKind, size?: number): string {
   );
 }
 
-/** In dev, Vite serves data/tiles; in production set VITE_CURB_TILES_URL to the R2 file. */
 export function curbTilesUrl(): string {
-  return new URL(
-    import.meta.env.VITE_CURB_TILES_URL || "/tiles/curb.pmtiles",
-    window.location.href,
-  ).href;
+  return new URL(CURB_TILES_URL, window.location.href).href;
 }
 
 /** The icon name for each point's kind, e.g. "curb-hydrant". */
