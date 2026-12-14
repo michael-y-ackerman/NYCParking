@@ -46,8 +46,9 @@ test("park here, see the car card, reload, then clear it", async ({ page }) => {
   await expect(card(page)).toContainText(title ?? "");
   await expect(card(page)).toContainText("Parked just now, at 10 AM");
   await expect(card(page)).toContainText(/Chance of a ticket so far: <1%/);
+  // A rise today or tomorrow may add that street cleaning is off (W20).
   await expect(card(page).locator(".mycar-ahead")).toHaveText(
-    /^(Risk is up right now|Risk rises at .+|No risky hour in the next week)$/,
+    /^(Risk is up right now|Risk rises at .+?|No risky hour in the next week)( \(but no street cleaning that day: .+\))?$/,
   );
 
   // A link opens the same spot again; the car is still remembered.

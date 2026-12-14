@@ -6,6 +6,7 @@
 // Nothing here talks to a server.
 
 import type { IControl, Map as MapLibreMap } from "maplibre-gl";
+import { getHolidays, loadHolidays, nycDate } from "../../holidays";
 import { writeView } from "../../url";
 import type { Spot, SpotPanel } from "../panel";
 import {
@@ -71,6 +72,7 @@ export class MyCar implements IControl {
 
     panel.setActions((spot) => this.actionsFor(spot));
     this.render();
+    void loadHolidays().then(() => this.render());
   }
 
   onAdd(): HTMLElement {
@@ -199,6 +201,12 @@ export class MyCar implements IControl {
         : ahead.kind === "at"
           ? `Risk rises at ${formatWhen(ahead.at, now)}`
           : "No risky hour in the next week";
+    // The rise may be street cleaning, which is off on holidays (W20).
+    const riseDay = ahead.kind === "at" ? ahead.at : now;
+    const holiday = getHolidays()[nycDate(riseDay)];
+    if (holiday && ahead.kind !== "none") {
+      aheadLine.textContent += ` (but no street cleaning that day: ${holiday.name})`;
+    }
 
     const buttons = el("div", "mycar-buttons");
     const show = button("Show car", "mycar-primary");

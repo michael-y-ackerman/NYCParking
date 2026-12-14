@@ -311,3 +311,14 @@ CURB_LINE_PROPERTIES: dict[str, str] = {
 CURB_POINT_PROPERTIES: dict[str, str] = {
     "kind": "string: one of CURB_POINT_KINDS ('sign' = a signpost with a parking rule)",
 }
+
+# ---------------------------------------------------------------------------
+# 9. Parking holidays: web/public/holidays.json (committed), written by
+#    `python -m nycparking.holidays` from holidays.py. Read by web/src/holidays.ts (W20).
+#    One JSON object, keyed by date ("YYYY-MM-DD", NYC), in date order:
+#      {"2026-12-25": {"name": "Christmas Day", "meters": true}, ...}
+#    Every listed day suspends street cleaning. "meters": true is a major legal holiday,
+#    when meters are off too. Only days DOT announces in advance (no snow suspensions).
+#    A day not listed is a normal day or past the end of the list.
+# ---------------------------------------------------------------------------
+HOLIDAYS_FILE = "holidays.json"

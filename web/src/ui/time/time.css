@@ -69,6 +69,16 @@
   outline-offset: 1px;
 }
 
+.time-holiday {
+  margin-top: 6px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: #e8f1ff;
+  color: #173f7a;
+  font-size: 13px;
+  line-height: 1.35;
+}
+
 /* The [hidden] attribute must win over the display rules above. */
 .time-ctrl [hidden] {
   display: none;

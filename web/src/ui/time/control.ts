@@ -5,6 +5,12 @@
 // layer and the spot panel both use the whole stay (startHour + stayHours).
 
 import type { IControl } from "maplibre-gl";
+import {
+  getHolidays,
+  loadHolidays,
+  suspensionsDuring,
+  suspensionText,
+} from "../../holidays";
 import { HOURS_PER_WEEK } from "../../risk";
 import {
   dayOptions,
@@ -39,6 +45,7 @@ export class TimeControl implements IControl {
   private readonly state: TimeState;
   private readonly listeners = new Set<TimeListener>();
   private last: TimeSelection;
+  private readonly clock: () => Date;
   private timer?: ReturnType<typeof setInterval>;
 
   private readonly root: HTMLElement;
@@ -48,9 +55,12 @@ export class TimeControl implements IControl {
   private readonly daySelect: HTMLSelectElement;
   private readonly hourSelect: HTMLSelectElement;
   private readonly staySelect: HTMLSelectElement;
+  /** "Street cleaning suspended today" for the chosen stay (W20). */
+  private readonly holidayNote: HTMLElement;
 
   constructor(options: TimeControlOptions = {}) {
-    this.state = new TimeState(options.clock);
+    this.clock = options.clock ?? (() => new Date());
+    this.state = new TimeState(this.clock);
     if (options.onChange) this.listeners.add(options.onChange);
     const id = `time-${nextId++}`;
 
@@ -87,7 +97,10 @@ export class TimeControl implements IControl {
     );
     this.laterRow.append(this.daySelect, this.hourSelect);
 
-    this.root.append(mainRow, this.laterRow);
+    this.holidayNote = el("div", "time-holiday");
+    this.holidayNote.setAttribute("role", "status");
+
+    this.root.append(mainRow, this.laterRow, this.holidayNote);
 
     this.nowButton.addEventListener("click", () => this.setMode("now"));
     this.laterButton.addEventListener("click", () => this.setMode("later"));
@@ -106,6 +119,7 @@ export class TimeControl implements IControl {
 
     this.last = this.state.selection();
     this.render();
+    void loadHolidays().then(() => this.render());
   }
 
   /** The current choice: start hour-of-week (NYC time) and stay length in hours. */
@@ -194,6 +208,20 @@ export class TimeControl implements IControl {
     this.daySelect.value = String(laterDay);
     this.hourSelect.value = String(laterHour);
     this.staySelect.value = String(stayHours);
+    this.renderHolidays();
+  }
+
+  private renderHolidays(): void {
+    const now = this.clock();
+    const { startHour, stayHours } = this.state.selection();
+    const text = suspensionsDuring(getHolidays(), now, startHour, stayHours)
+      .map((s) => suspensionText(s, now))
+      .join(" ");
+    this.holidayNote.hidden = text === "";
+    // Only on a change, so screen readers don't repeat it every tick.
+    if (this.holidayNote.textContent !== text) {
+      this.holidayNote.textContent = text;
+    }
   }
 }
 

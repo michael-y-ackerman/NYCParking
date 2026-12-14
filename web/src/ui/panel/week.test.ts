@@ -33,6 +33,18 @@ describe("moveByText", () => {
     expect(text?.move).toBe("Move your car before Tue 8 AM");
   });
 
+  it("doesn't say to move on a day street cleaning is suspended", () => {
+    const text = moveByText(
+      withHours({ [TUE_8]: 0.5 }),
+      24 + 6,
+      4,
+      null,
+      (after) => (after === 2 ? "Christmas Day" : undefined),
+    );
+    expect(text?.move).toBe("Ticketing may not pick up at 8 AM");
+    expect(text?.why).toContain("suspended that day (Christmas Day)");
+  });
+
   it("is silent when the risk doesn't climb", () => {
     expect(moveByText(withHours({}), 0, 24, null)).toBeNull();
   });

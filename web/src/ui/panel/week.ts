@@ -5,6 +5,12 @@
 // wording says when ticketing usually picks up, never that street cleaning starts.
 
 import {
+  dateOfHour,
+  formatDate,
+  type Holidays,
+  type Suspension,
+} from "../../holidays";
+import {
   bestStart,
   HOURS_PER_WEEK,
   hourlyRisk,
@@ -32,17 +38,27 @@ const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
  * stay.
  *
  * @param nowMinute minutes past the hour if the stay starts now, else null
+ * @param holidayAt the holiday, if any, on the day `after` hours past the start: the
+ *   climb may be street cleaning, so then it doesn't tell the driver to move (W20)
  */
 export function moveByText(
   props: BlockFaceProps,
   startHour: number,
   durationHours: number,
   nowMinute: number | null,
+  holidayAt: (after: number) => string | undefined = () => undefined,
 ): { move: string; why: string } | null {
   const offset = (nowMinute ?? 0) / 60;
   const after = riskRise(props, startHour, durationHours, offset);
   if (after === null) return null;
   const rise = wrapHour(startHour + after);
+  const holiday = holidayAt(after);
+  if (holiday !== undefined) {
+    return {
+      move: `Ticketing may not pick up at ${formatClock(rise)}`,
+      why: `It usually does, but street cleaning is suspended that day (${holiday}). Other rules still apply.`,
+    };
+  }
   // "Tue 7 AM" → "Tue 7:30 AM".
   const before = formatHourOfWeek(rise - 1).replace(
     / (AM|PM)$/,
@@ -122,12 +138,20 @@ export function bestLines(
 }
 
 export function moveByLine(
+  now: Date,
   props: BlockFaceProps,
   startHour: number,
   durationHours: number,
   nowMinute: number | null,
+  holidays: Holidays,
 ): HTMLElement | null {
-  const text = moveByText(props, startHour, durationHours, nowMinute);
+  const text = moveByText(
+    props,
+    startHour,
+    durationHours,
+    nowMinute,
+    (after) => holidays[dateOfHour(now, startHour, after)]?.name,
+  );
   if (!text) return null;
   const line = node("p", "spot-moveby");
   line.append(node("strong", "", text.move), ` ${text.why}`);
@@ -138,6 +162,7 @@ export function bestTimesSection(
   props: BlockFaceProps,
   nowHour: number,
   durationHours: number,
+  suspensions: Suspension[],
 ): HTMLElement {
   const section = node("section", "spot-best");
   section.append(
@@ -157,6 +182,18 @@ export function bestTimesSection(
     );
     section.append(row);
   });
+  if (suspensions.length) {
+    const days = suspensions
+      .map((s) => `${formatDate(s.date)} (${s.name})`)
+      .join("; ");
+    section.append(
+      node(
+        "p",
+        "spot-best-holiday",
+        `These don't count holidays. Street cleaning is suspended ${days}.`,
+      ),
+    );
+  }
   return section;
 }
 
