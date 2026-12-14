@@ -15,6 +15,7 @@ import { SpotPanel } from "./ui/panel";
 import { SearchControl } from "./ui/search";
 import { TimeControl, type TimeSelection } from "./ui/time";
 import { DEFAULT_STAY_HOURS } from "./ui/time/selection";
+import { BASEMAP_URL, BLOCKSTATS_URL, RISK_TILES_URL } from "./tiles";
 import { readView, writeView } from "./url";
 
 // Upper West Side, our pilot area.
@@ -33,21 +34,13 @@ const NYC_BOUNDS: [[number, number], [number, number]] = [
   [-73.7004, 40.9176],
 ];
 
-// In dev, Vite serves this from data/tiles. In production, set VITE_BASEMAP_URL to the R2 file.
-const basemapUrl = new URL(
-  import.meta.env.VITE_BASEMAP_URL || "/tiles/nyc-basemap.pmtiles",
-  window.location.href,
-).href;
+// Map files come from R2, or from data/tiles for local testing (see tiles.ts).
+const basemapUrl = new URL(BASEMAP_URL, window.location.href).href;
 
-// Risk map tiles: from data/tiles in dev, R2 in production (set VITE_RISK_TILES_URL;
-// `||` so an empty value counts as unset).
-// Add ?risk=sample to the page URL to show the fake sample instead (UI work, tests).
+// Risk map tiles. Add ?risk=sample to the page URL to show the fake sample instead (UI work, tests).
 const riskData = chooseRiskData(
   window.location.search,
-  new URL(
-    import.meta.env.VITE_RISK_TILES_URL || "/tiles/risk.pmtiles",
-    window.location.href,
-  ).href,
+  new URL(RISK_TILES_URL, window.location.href).href,
 );
 
 // The basemap's fonts and icons, served from our own site (public/basemap; see
@@ -112,12 +105,8 @@ map.on("load", () => {
 const startOf = (sel: TimeSelection) =>
   sel.mode === "now" ? "now" : sel.startHour;
 const initial = time.getSelection();
-// Ticket history and fines per curb (W28): a second tiles file next to the risk tiles,
-// from data/tiles in dev, R2 in production (set VITE_BLOCKSTATS_URL).
-const blockStatsUrl = new URL(
-  import.meta.env.VITE_BLOCKSTATS_URL || "/tiles/blockstats.pmtiles",
-  window.location.href,
-).href;
+// Ticket history and fines per curb (W28): a second tiles file next to the risk tiles.
+const blockStatsUrl = new URL(BLOCKSTATS_URL, window.location.href).href;
 const spotPanel = new SpotPanel(
   map,
   { start: startOf(initial), durationHours: initial.stayHours },
