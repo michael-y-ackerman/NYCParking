@@ -37,6 +37,7 @@ import {
 } from "./history";
 import { closestPoint, metersPerPixel } from "./nearest";
 import { noDataKind, noDataMessage } from "./nodata";
+import { panToReveal } from "./reveal";
 import { nearestPreferringStreet } from "./street";
 import "./panel.css";
 
@@ -201,6 +202,36 @@ export class SpotPanel {
     const where = place ? { lng: place.lng, lat: place.lat } : undefined;
     for (const listener of this.openListeners) listener(props, where);
     this.notify();
+    // Last, once the panel has its full height (listeners add to it).
+    this.reveal(where ? [at, where] : [at]);
+  }
+
+  /**
+   * If the panel or the controls hide the picked spot, ease the map so it shows (W22).
+   * The first place matters most (see panToReveal).
+   */
+  private reveal(places: Place[]): void {
+    const container = this.map.getContainer();
+    const origin = container.getBoundingClientRect();
+    const onMap = (box: DOMRect) => ({
+      left: box.left - origin.left,
+      top: box.top - origin.top,
+      right: box.right - origin.left,
+      bottom: box.bottom - origin.top,
+    });
+    const controls = container.querySelector(".maplibregl-ctrl-top-left");
+    const pan = panToReveal(
+      places.map((p) => this.map.project([p.lng, p.lat])),
+      {
+        left: 0,
+        top: 0,
+        right: container.clientWidth,
+        bottom: container.clientHeight,
+      },
+      onMap(this.root.getBoundingClientRect()),
+      controls ? onMap(controls.getBoundingClientRect()) : null,
+    );
+    if (pan) this.map.panBy(pan, { duration: 300 });
   }
 
   close(): void {
@@ -312,6 +343,7 @@ export class SpotPanel {
     }
     this.body.replaceChildren(...nodes);
     this.root.hidden = false;
+    this.reveal([{ lng, lat }]);
   }
 
   /**
@@ -431,7 +463,10 @@ export class SpotPanel {
     this.waitingForStats = true;
     this.map.once("idle", () => {
       this.waitingForStats = false;
-      if (this.selected?.props === props) this.render();
+      if (this.selected?.props !== props) return;
+      this.render();
+      // The history makes the panel taller, which may now cover the spot.
+      this.reveal([this.selected]);
     });
   }
 }

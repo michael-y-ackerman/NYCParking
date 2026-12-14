@@ -186,3 +186,40 @@ test("zoomed out, a button offers to zoom back in to the curbs", async ({
   await expect(hint).toBeHidden();
   expect(errors).toEqual([]);
 });
+
+// The bottom sheet used to cover the searched spot (W22). Portrait, short and landscape
+// phone screens; the panel is a card on the right on the two wider-than-640 ones.
+for (const [width, height] of [
+  [390, 844],
+  [375, 667],
+  [320, 568],
+  [844, 390],
+  [667, 375],
+  [568, 320],
+]) {
+  test(`the searched spot stays visible at ${width}x${height}`, async ({
+    page,
+  }, info) => {
+    test.skip(info.project.name !== "phone", "phone screens only");
+    await page.setViewportSize({ width, height });
+    await page.getByRole("combobox", { name: /search/i }).fill("200 W 79th St");
+    await page.getByRole("option", { name: W79_RESULT.label }).click();
+    await expect(panel(page).locator(".spot-percent")).toBeVisible();
+
+    // The pin must be on screen with nothing (sheet, card, time bar) drawn over it.
+    await expect
+      .poll(() =>
+        page.locator(".maplibregl-marker").evaluate((pin) => {
+          const box = pin.getBoundingClientRect();
+          return [box.top + 4, box.bottom - 4].every((y) => {
+            const hit = document.elementFromPoint(box.x + box.width / 2, y);
+            return (
+              hit !== null &&
+              hit.closest(".spot-panel, .maplibregl-ctrl") === null
+            );
+          });
+        }),
+      )
+      .toBe(true);
+  });
+}
