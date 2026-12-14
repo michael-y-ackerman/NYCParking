@@ -8,6 +8,7 @@ import type {
   PointLike,
 } from "maplibre-gl";
 import { riskCoverage } from "../../layers/coverage";
+import { addCurbLayer } from "../../layers/curbLayer";
 import { RISK_LAYER_ID } from "../../layers/riskLayer";
 import {
   hourOfWeek,
@@ -16,6 +17,7 @@ import {
   type BlockFaceProps,
 } from "../../risk";
 import { riskChartSvg } from "./chart";
+import { curbLoading, curbSection, findCurb } from "./curb";
 import {
   confidenceHint,
   confidenceLabel,
@@ -117,6 +119,8 @@ export class SpotPanel {
     this.map = map;
     this.stay = stay;
     if (statsUrl) addBlockStats(map, statsUrl);
+    // What's on each curb (W25): map badges and the panel's "On this curb".
+    addCurbLayer(map);
 
     this.root = document.createElement("section");
     this.root.className = "spot-panel";
@@ -436,7 +440,9 @@ export class SpotPanel {
 
     // Ticket history and fines (W28), from the block-stats tiles.
     const stats = findBlockStats(this.map, String(props.id));
-    if (!stats) this.renderWhenStatsLoad(props);
+    // The curb's rules, hydrants and bus stops (W25), from the curb tiles.
+    const curb = findCurb(this.map, String(props.id));
+    if (!stats || !curb) this.renderWhenStatsLoad(props);
     const cost = stats ? costLine(stats, risk) : null;
     const history = stats ? historySection(stats) : null;
 
@@ -452,14 +458,16 @@ export class SpotPanel {
       actions,
       confidence,
       chart,
+      ...(curb ? [curbSection(curb, risk)] : []),
       ...(history ? [history] : []),
       note,
     );
   }
 
-  /** If the block-stats tiles are still loading, render again once the map is idle. */
+  /** If the block-stats or curb tiles are still loading, render again once idle. */
   private renderWhenStatsLoad(props: BlockFaceProps): void {
-    if (this.waitingForStats || !blockStatsLoading(this.map)) return;
+    const loading = blockStatsLoading(this.map) || curbLoading(this.map);
+    if (this.waitingForStats || !loading) return;
     this.waitingForStats = true;
     this.map.once("idle", () => {
       this.waitingForStats = false;

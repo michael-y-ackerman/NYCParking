@@ -276,3 +276,30 @@ BLOCKSTATS_PROPERTIES: dict[str, str] = {
     "dow{d}": "integer: tickets on weekday d, 0 = Monday ... 6 = Sunday",
     "hod{h}": "integer: tickets in clock hour h, 0 = midnight-1 AM ... 23 = 11 PM-midnight",
 }
+
+# ---------------------------------------------------------------------------
+# 8. What's on each curb (W25): its rules with their fines, hydrants and bus stops, and
+#    points for the map. Written by `python -m nycparking.curb` as
+#    data/processed/curb/{curbs,points}.geojson, tiled to data/tiles/curb.pmtiles (two
+#    source layers). web/src/curb.ts mirrors this.
+# ---------------------------------------------------------------------------
+CURB_LINES_LAYER = "curbs"  # one LineString per block-face, as in contracts 2 and 3
+CURB_POINTS_LAYER = "curbpoints"
+CURB_POINT_KINDS = ("sign", "meter", "hydrant", "bus_stop")  # drawn in this order
+
+CURB_LINE_PROPERTIES: dict[str, str] = {
+    "id": "string: block-face ID, as in contract 2",
+    "conf": "integer 0-2: RULE_CONFIDENCE_COLUMNS.rule_conf",
+    # Vector tiles hold no lists, so the items are one JSON string: a list of objects.
+    #   k: a contract-6 rule kind, or 'hydrant' or 'bus_stop'
+    #   f: today's fine in dollars for breaking it (fines.py)
+    #   w: [[weekday, start minute, end minute], ...] in force (rules only)
+    #   c: share of the curb's length the rule covers, 0-1 (rules only)
+    #   l: time limit in minutes; m: months 1-12 if seasonal; s: 1 = school days only;
+    #   t: 1 = inferred from tickets, not from a sign (all absent otherwise)
+    #   n: how many hydrants or bus stops are on the curb
+    "items": "string: JSON list of the curb's rules, hydrants and bus stops",
+}
+CURB_POINT_PROPERTIES: dict[str, str] = {
+    "kind": "string: one of CURB_POINT_KINDS ('sign' = a signpost with a parking rule)",
+}

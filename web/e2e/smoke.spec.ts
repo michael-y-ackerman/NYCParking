@@ -98,8 +98,11 @@ test("tapping a block-face opens the panel with a percentage", async ({
     "Ticket history here",
   );
   await expect(panel(page).locator(".spot-types li").first()).toBeVisible();
+  // What's on the curb (W25), from the curb tiles.
+  await expect(panel(page).locator(".spot-curb")).toContainText("tow-away");
+  await expect(panel(page).locator(".spot-rules li").first()).toBeVisible();
   await expect(panel(page).locator(".spot-cost")).toContainText(
-    "Expected cost: about",
+    /Expected cost: (about \$|under \$1)/,
   );
 
   // Tapping the close button hides it again.

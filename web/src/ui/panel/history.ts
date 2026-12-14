@@ -173,6 +173,12 @@ export function formatDollars(x: number): string {
   return `$${Math.round(x).toLocaleString("en-US")}`;
 }
 
+/** formatDollars with "about" where it reads: "about $8", but just "under $1". */
+export function aboutDollars(x: number): string {
+  const dollars = formatDollars(x);
+  return dollars.startsWith("$") ? `about ${dollars}` : dollars;
+}
+
 /** The curb's typical fine, or null if it has none (no curb-parking tickets). */
 export function typicalFine(stats: BlockStats): number | null {
   const fine = Number(stats.fine);
@@ -195,7 +201,7 @@ export function costLine(stats: BlockStats, risk: number): HTMLElement | null {
     el(
       "strong",
       "",
-      `Expected cost: about ${formatDollars(expectedCost(risk, fine))}`,
+      `Expected cost: ${aboutDollars(expectedCost(risk, fine))}`,
     ),
     document.createTextNode(
       ` if you're parked against the rules (${formatPercent(risk)} × $${fine}, the typical fine here).`,
