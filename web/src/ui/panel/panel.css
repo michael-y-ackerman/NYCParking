@@ -18,15 +18,26 @@
 }
 
 @media (min-width: 640px) {
+  /* Narrower below 730px wide, to stop short of the time bar (360px plus margins, W33). */
+  :root {
+    --spot-card-width: min(340px, calc(100vw - 390px));
+  }
+
   .spot-panel {
     left: auto;
     top: 56px; /* below the About button (W5) */
     right: 10px;
     bottom: auto;
-    width: 340px;
+    width: var(--spot-card-width);
     max-height: calc(100vh - 96px);
     border-radius: 10px;
     box-shadow: 0 1px 6px rgb(0 0 0 / 25%);
+  }
+
+  /* The first-use notice (W5) wraps beside the card, so "Got it" stays reachable (W33). */
+  :root:has(.spot-panel:not([hidden])) .maplibregl-ctrl.about-notice {
+    box-sizing: border-box;
+    max-width: min(520px, calc(100vw - var(--spot-card-width) - 30px));
   }
 }
 
