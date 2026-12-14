@@ -494,11 +494,8 @@ export class SpotPanel {
       heading,
       sub,
       answer,
-<<<<<<< HEAD
       ...(holidays.length ? [holidayNotice(holidays, clock)] : []),
-=======
       ...(longStay ? [longStay] : []),
->>>>>>> task/W21
       ...(moveBy ? [moveBy] : []),
       ...(cost ? [cost] : []),
       actions,
