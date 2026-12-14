@@ -40,6 +40,22 @@
   }
 }
 
+/* Short screens hide the map key while the spot panel is open or the car card is up (see
+   legend.css). The notice then takes the bottom-left corner, where the open credits strip
+   (bottom-right, from 641 px wide) draws over it. So: with the spot panel open, the notice
+   steps aside too, as the key does, so the searched pin stays clear. With the car card up,
+   the notice is lifted above the credits, as on phones. */
+@media (max-height: 500px) {
+  :root:has(.spot-panel:not([hidden])) .about-notice.maplibregl-ctrl {
+    display: none;
+  }
+
+  .maplibregl-ctrl-bottom-left:has(.mycar-card:not([hidden]))
+    .about-notice.maplibregl-ctrl {
+    margin-bottom: 36px;
+  }
+}
+
 .about-notice-more {
   padding: 0;
   border: 0;
