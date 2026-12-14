@@ -78,3 +78,11 @@
     display: none;
   }
 }
+
+/* Same on a short screen while the spot panel is open: its pin must not sit under the key
+   (smoke test, 667x375). The key comes back when the panel closes. */
+@media (max-height: 500px) {
+  :root:has(.spot-panel:not([hidden])) .risk-legend.maplibregl-ctrl {
+    display: none;
+  }
+}
