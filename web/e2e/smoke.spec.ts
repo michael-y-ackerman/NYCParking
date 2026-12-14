@@ -246,6 +246,8 @@ for (const [width, height] of [
     const card = await panel(page).boundingBox();
     for (const selector of [".time-ctrl", ".about-notice"]) {
       const box = await page.locator(selector).boundingBox();
+      // On short screens the first-use notice steps aside while the panel is open (W36).
+      if (selector === ".about-notice" && !box) continue;
       expect(box!.x + box!.width, selector).toBeLessThanOrEqual(card!.x);
     }
   });
