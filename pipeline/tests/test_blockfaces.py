@@ -140,12 +140,62 @@ def test_avenue_block_is_merged_through_midblock_node():
     assert (east.low_house, east.high_house) == (100, 120)
     assert east.length_ft == pytest.approx(200)
     assert east.centerline == [(0, 0), (0, 100), (0, 200)]
-    # Curb line: shifted 30 ft east (half the street width), trimmed 30 ft at each end.
-    assert east.curb == [pytest.approx((30, 30)), (30, 100), pytest.approx((30, 170))]
+    # Curb line: shifted 30 ft east (half the street width), trimmed at each end by the
+    # cross street's half width (15, the default) plus the gap.
+    assert east.curb == [pytest.approx((30, 21)), (30, 100), pytest.approx((30, 179))]
 
     west = by_side["W"]
     assert west.from_street == "W 2nd St" and west.to_street == "W 1st St"
     assert (west.low_house, west.high_house) == (101, 121)
+
+
+def test_curbs_stop_clear_of_a_wider_cross_street():
+    segs = [
+        Segment("0000001", "A STREET", "100001", "DEAD", "A", [(-300, 0), (0, 0)]),
+        Segment("0000002", "AN AVENUE", "100002", "A", "X", [(0, 0), (0, 300)], width_ft=60),
+    ]
+    faces = bf.build_blockfaces(segs)
+    north = next(f for f in faces if f.segment_ids == ["0000001"] and f.side == "N")
+    # Offset 15 ft. Dead end at x=-300: trimmed by its own offset. Avenue at x=0: stops
+    # 30 ft (half the avenue) + 6 ft short, clear of the avenue's curb line at x=-30.
+    assert north.curb == [pytest.approx((-36, 15)), pytest.approx((-285, 15))]
+
+
+def test_slanted_cross_street_needs_a_longer_trim():
+    east, north, south = (1.0, 0.0), (0.0, 1.0), (0.0, -1.0)
+    gap = bf.CORNER_GAP_FT
+    # Right angle: half width plus the gap, whichever side the curb is on.
+    for side in (north, south):
+        assert bf.clearance_trim(east, side, 15, north, 30) == pytest.approx(30 + gap)
+    # 45 degrees: the curb on the tight side of the corner starts much farther out.
+    slant = (math.sqrt(0.5), math.sqrt(0.5))
+    assert bf.clearance_trim(east, north, 15, slant, 30) == pytest.approx(
+        (30 + gap) * math.sqrt(2) + 15
+    )
+    assert bf.clearance_trim(east, south, 15, slant, 30) == pytest.approx(
+        (30 + gap) * math.sqrt(2) - 15
+    )
+
+
+def test_street_that_changes_name_is_not_a_cross_street():
+    segs = [
+        Segment("0000001", "WEST 86 STREET", "100001", "DEAD", "A", [(-300, 0), (0, 0)]),
+        Segment("0000002", "86 ST TRANSVERSE", "100002", "A", "X", [(0, 0), (300, 5)]),
+    ]
+    faces = bf.build_blockfaces(segs)
+    face = next(f for f in faces if f.segment_ids == ["0000001"] and f.side == "N")
+    # Trimmed by its own offset at both ends, like a dead end.
+    assert face.curb == [pytest.approx((-15, 15)), pytest.approx((-285, 15))]
+
+
+def test_short_block_keeps_a_line():
+    segs = [
+        Segment("0000001", "A STREET", "100001", "A", "B", [(0, 0), (50, 0)]),
+        Segment("0000002", "LEFT AVENUE", "100002", "A", "X", [(0, 0), (0, 99)], width_ft=70),
+        Segment("0000003", "RIGHT AVENUE", "100003", "B", "Y", [(50, 0), (50, 99)], width_ft=70),
+    ]
+    face = next(f for f in bf.build_blockfaces(segs) if f.segment_ids == ["0000001"])
+    assert bf.polyline_length(face.curb) == pytest.approx(50 * (1 - 2 * bf.MAX_TRIM_SHARE))
 
 
 def test_every_segment_side_used_exactly_once():
