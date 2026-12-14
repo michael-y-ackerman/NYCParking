@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { BlockFaceProps } from "../../risk";
+import { packHourly, type BlockFaceProps } from "../../risk";
 import { hourlySeries, riskChartSvg, yTop } from "./chart";
 
 function props(hourly: Record<number, number>): BlockFaceProps {
@@ -10,20 +10,21 @@ function props(hourly: Record<number, number>): BlockFaceProps {
     to_street: "Amsterdam Ave",
     side: "N",
     conf: 2,
+    h: packHourly(Array.from({ length: 168 }, (_, h) => hourly[h] ?? 0)),
   };
-  for (const [h, v] of Object.entries(hourly)) p[`h${h}`] = v;
   return p as unknown as BlockFaceProps;
 }
 
 describe("hourlySeries", () => {
   it("reads hours from the start, wrapping past Sunday night", () => {
-    expect(hourlySeries(props({ 166: 0.1, 167: 0.2, 0: 0.3 }), 166, 3)).toEqual(
-      [0.1, 0.2, 0.3],
-    );
+    expect(hourlySeries(props({ 166: 0.25, 167: 1, 0: 0 }), 166, 3)).toEqual([
+      0.25, 1, 0,
+    ]);
   });
 
-  it("treats missing or bad values as 0 and clamps to 0–1", () => {
-    expect(hourlySeries(props({ 1: 2, 2: -1 }), 0, 3)).toEqual([0, 1, 0]);
+  it("treats missing or bad characters as 0", () => {
+    const bad = { ...props({}), h: "~ " } as BlockFaceProps;
+    expect(hourlySeries(bad, 0, 3)).toEqual([1, 0, 0]);
   });
 });
 

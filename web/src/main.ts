@@ -4,6 +4,7 @@ import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import { Protocol } from "pmtiles";
 import { basemapLayers } from "./layers/basemap";
 import { addRiskLayer, chooseRiskData, setRiskStay } from "./layers/riskLayer";
+import { addZoomHint } from "./layers/zoomHint";
 import "./style.css";
 import { addAbout } from "./ui/about";
 import { NearbyFinder } from "./ui/nearby";
@@ -163,6 +164,9 @@ map.addControl(
 // The time bar sits right under the search box (W14). At the top, the spot panel never
 // covers it: on phones the panel is a bottom sheet, on wider screens a card on the right.
 map.addControl(time, "top-left");
+
+// Curbs are drawn from zoom 14 (C3); zoomed out further, a button offers to zoom in.
+addZoomHint(map);
 
 // About button (top-right) and a one-line disclaimer until the user closes it.
 addAbout(map);

@@ -10,16 +10,23 @@ and writes data/tiles/risk.pmtiles (source layer "blockfaces"). The web dev serv
 data/tiles at /tiles/*; production will serve the file from R2.
 
 tippecanoe runs in Docker. The image is built once from tippecanoe's GitHub release
-(TIPPECANOE_VERSION) and reused. Tiles cover zooms MIN_ZOOM to MAX_ZOOM; the map stretches
-the MAX_ZOOM tiles when zoomed in further. Every feature and every property is kept at
-every zoom (no dropping, no tile size limit): the pilot area is small enough, and the web
-app needs all 168 hourly values to recolor by hour. After building, the tiles are decoded
-again to check that nothing was lost.
+(TIPPECANOE_VERSION) and reused. Tiles exist at one zoom, schema.RISK_TILE_ZOOM (C3): the
+map stretches them when zoomed in further and shows no curbs when zoomed out past it.
+Citywide, a lower zoom would put thousands of curbs in one tile. Every feature and every
+property is kept (no dropping, no tile size limit): the web app needs every curb and its
+packed hourly values to recolor by hour.
+
+After building, the result is checked without decoding all of it (that doesn't fit in
+memory citywide): the file's header and its feature count, and every feature of a sample
+of tiles (check_tiles).
 """
 
 import argparse
+import gzip
 import json
 import math
+import random
+import struct
 import subprocess
 from pathlib import Path
 
@@ -35,16 +42,19 @@ TIPPECANOE_VERSION = "2.79.0"
 TIPPECANOE_IMAGE = f"nycparking-tippecanoe:{TIPPECANOE_VERSION}"
 TIPPECANOE_SOURCE = f"https://github.com/felt/tippecanoe.git#{TIPPECANOE_VERSION}"
 
-# The web map can't zoom out past 11 (web/src/main.ts minZoom), so tiles start there.
-MIN_ZOOM = 11
-# Zoomed in past 14 the map stretches the zoom-14 tiles, so zooming in loads nothing new.
-# At zoom 14 one tile unit is about 0.5 m, plenty for curb lines.
-MAX_ZOOM = 14
+# One zoom only (see the module docstring). At zoom 14 one tile unit is about 0.5 m,
+# plenty for curb lines; a dense Manhattan tile holds ~700 curbs, ~85 KB.
+MIN_ZOOM = MAX_ZOOM = schema.RISK_TILE_ZOOM
 
-FIXED_PROPERTIES = tuple(k for k in schema.RISK_PROPERTIES if k != "h{n}")
-HOURLY_PROPERTIES = tuple(f"h{n}" for n in range(schema.HOURS_PER_WEEK))
-ALL_PROPERTIES = frozenset(FIXED_PROPERTIES + HOURLY_PROPERTIES)
+ALL_PROPERTIES = frozenset(schema.RISK_PROPERTIES)
 SIDES = ("N", "S", "E", "W")
+
+# check_tiles: block-faces drawn at random (fixed seed), and at most this many of their
+# tiles decoded. Each decoded tile is checked whole, every feature in it.
+CHECK_SAMPLE = 200
+CHECK_MAX_TILES = 20
+# Printed after each tile by decode_command.
+DECODE_END = "@@END-OF-TILE@@"
 
 
 class RiskInputError(ValueError):
@@ -58,10 +68,6 @@ class DockerError(RuntimeError):
 # ---------------------------------------------------------------------------
 # Input checks (no Docker needed)
 # ---------------------------------------------------------------------------
-
-
-def _is_number(v: object) -> bool:
-    return isinstance(v, int | float) and not isinstance(v, bool) and math.isfinite(v)
 
 
 def validate_risk(data: dict) -> dict[str, dict]:
@@ -105,18 +111,16 @@ def validate_risk(data: dict) -> dict[str, dict]:
             problems.append(f"{where}: side {props['side']!r} is not N/S/E/W")
         if "conf" in props and props["conf"] not in (0, 1, 2):
             problems.append(f"{where}: conf {props['conf']!r} is not 0, 1 or 2")
-        bad = [h for h in HOURLY_PROPERTIES if h in props and not _valid_probability(props[h])]
-        if bad:
-            problems.append(f"{where}: {', '.join(bad[:5])} not a number between 0 and 1")
+        if "h" in props:
+            try:
+                schema.unpack_hourly(props["h"])
+            except (TypeError, ValueError) as e:
+                problems.append(f"{where}: h is not {schema.HOURS_PER_WEEK} risk levels ({e})")
         if len(problems) >= 10:
             break
     if problems:
         raise RiskInputError("invalid risk input:\n  " + "\n  ".join(problems))
     return expected
-
-
-def _valid_probability(v: object) -> bool:
-    return _is_number(v) and 0 <= v <= 1
 
 
 # ---------------------------------------------------------------------------
@@ -130,10 +134,13 @@ def tippecanoe_command(
     image: str = TIPPECANOE_IMAGE,
     min_zoom: int = MIN_ZOOM,
     max_zoom: int = MAX_ZOOM,
+    layer: str = schema.RISK_SOURCE_LAYER,
+    name: str = "NYC parking ticket risk",
 ) -> list[str]:
     """The `docker run ... tippecanoe ...` command that tiles `input_path` into `output_path`.
 
     The input's folder is mounted read-only at /in and the output's folder at /out.
+    `layer` is the source layer the map reads, `name` the file's title.
     """
     input_path, output_path = Path(input_path).resolve(), Path(output_path).resolve()
     if output_path.suffix != ".pmtiles":
@@ -150,8 +157,8 @@ def tippecanoe_command(
         "tippecanoe",
         f"--output=/out/{output_path.name}",
         "--force",  # replace an existing file
-        f"--layer={schema.RISK_SOURCE_LAYER}",
-        "--name=NYC parking ticket risk",
+        f"--layer={layer}",
+        f"--name={name}",
         "--attribution=NYC Open Data, NYC Department of City Planning (LION)",
         f"--minimum-zoom={min_zoom}",
         f"--maximum-zoom={max_zoom}",
@@ -160,17 +167,24 @@ def tippecanoe_command(
         f"--base-zoom={min_zoom}",
         "--no-feature-limit",
         "--no-tile-size-limit",
-        # Finer coordinates below the top zoom, so very short block-faces (a few meters)
-        # don't collapse to a point and vanish when zoomed out.
-        "--low-detail=14",
         "--quiet",
         f"/in/{input_path.name}",
     ]
 
 
-def decode_command(pmtiles_path: Path, zoom: int, image: str = TIPPECANOE_IMAGE) -> list[str]:
-    """The command that prints every tile at `zoom` as GeoJSON (tippecanoe-decode)."""
+def decode_command(
+    pmtiles_path: Path, tiles: list[tuple[int, int, int]], image: str = TIPPECANOE_IMAGE
+) -> list[str]:
+    """The command that prints each of `tiles` (zoom, x, y) as GeoJSON (tippecanoe-decode).
+
+    One container for all of them: each tile's output is followed by a line DECODE_END.
+    A tile that doesn't exist prints nothing.
+    """
     pmtiles_path = Path(pmtiles_path).resolve()
+    script = (
+        'f=$1; shift; while [ $# -gt 0 ]; do tippecanoe-decode "$f" $1 $2 $3 || exit 1; '
+        f'echo; echo "{DECODE_END}"; shift 3; done'
+    )
     return [
         "docker",
         "run",
@@ -178,10 +192,12 @@ def decode_command(pmtiles_path: Path, zoom: int, image: str = TIPPECANOE_IMAGE)
         "-v",
         f"{pmtiles_path.parent}:/tiles:ro",
         image,
-        "tippecanoe-decode",
-        f"--minimum-zoom={zoom}",
-        f"--maximum-zoom={zoom}",
+        "sh",
+        "-c",
+        script,
+        "sh",
         f"/tiles/{pmtiles_path.name}",
+        *(str(v) for t in tiles for v in t),
     ]
 
 
@@ -218,51 +234,139 @@ def ensure_image(image: str = TIPPECANOE_IMAGE) -> None:
 # ---------------------------------------------------------------------------
 
 
-def compare_decoded(decoded: dict, expected: dict[str, dict]) -> tuple[set[str], int]:
-    """Compare tippecanoe-decode output for one zoom with the input.
+def compare_decoded(
+    decoded: dict, expected: dict[str, dict], layer: str = schema.RISK_SOURCE_LAYER
+) -> tuple[set[str], int]:
+    """Compare tippecanoe-decode output with the input.
 
-    Returns the block-face IDs found in the `blockfaces` layer, and how many features there
-    don't carry exactly the input's properties and values. A block-face crossing a tile
-    edge appears in both tiles, so IDs are deduplicated.
+    `decoded` is one tile (FeatureCollection of layers) or several (a FeatureCollection of
+    those). Returns the block-face IDs found in `layer`, and how many features there don't
+    carry exactly the input's properties and values. A block-face crossing a tile edge
+    appears in both tiles, so IDs are deduplicated.
     """
     ids: set[str] = set()
     different = 0
-    for tile in decoded.get("features", []):
-        for layer in tile.get("features", []):
-            if layer.get("properties", {}).get("layer") != schema.RISK_SOURCE_LAYER:
-                continue
-            for f in layer.get("features", []):
-                props = f.get("properties", {})
-                ids.add(props.get("id"))
-                if props != expected.get(props.get("id")):
-                    different += 1
+    for fc in _layers(decoded):
+        if fc.get("properties", {}).get("layer") != layer:
+            continue
+        for f in fc.get("features", []):
+            props = f.get("properties", {})
+            ids.add(props.get("id"))
+            if props != expected.get(props.get("id")):
+                different += 1
     return ids, different
+
+
+def _layers(decoded: dict):
+    """The layer FeatureCollections inside decoded tile output (one tile or several)."""
+    for item in decoded.get("features", []):
+        if "layer" in item.get("properties", {}):
+            yield item
+        else:
+            yield from _layers(item)
+
+
+def tile_of(lon: float, lat: float, zoom: int) -> tuple[int, int, int]:
+    """The (zoom, x, y) web-map tile holding a point."""
+    n = 2**zoom
+    x = int((lon + 180) / 360 * n)
+    y = int((1 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2 * n)
+    return zoom, min(max(x, 0), n - 1), min(max(y, 0), n - 1)
+
+
+def first_point(geometry: dict) -> tuple[float, float]:
+    """A LineString's (or MultiLineString's) first coordinate."""
+    coords = geometry["coordinates"]
+    if geometry["type"] == "MultiLineString":
+        coords = coords[0]
+    return coords[0][0], coords[0][1]
+
+
+def sample_tiles(
+    points: dict[str, tuple[float, float]],
+    zoom: int = MAX_ZOOM,
+    sample: int = CHECK_SAMPLE,
+    max_tiles: int = CHECK_MAX_TILES,
+    seed: int = 0,
+) -> dict[tuple[int, int, int], list[str]]:
+    """Tiles to decode in check_tiles: {tile: the sampled block-face IDs that must be in it}.
+
+    `points` is {block-face ID: a point on it}. The same input always gives the same tiles.
+    """
+    ids = random.Random(seed).sample(sorted(points), min(sample, len(points)))
+    chosen: dict[tuple[int, int, int], list[str]] = {}
+    for fid in ids:
+        tile = tile_of(*points[fid], zoom)
+        if tile in chosen:
+            chosen[tile].append(fid)
+        elif len(chosen) < max_tiles:
+            chosen[tile] = [fid]
+    return chosen
+
+
+def read_header(pmtiles_path: Path) -> dict:
+    """A PMTiles (v3) file's zooms, tile type and metadata JSON, without other tools."""
+    with Path(pmtiles_path).open("rb") as f:
+        head = f.read(127)
+        if len(head) < 127 or head[:7] != b"PMTiles" or head[7] != 3:
+            raise DockerError(f"{pmtiles_path} is not a PMTiles v3 file")
+        meta_offset, meta_length = struct.unpack("<QQ", head[24:40])
+        f.seek(meta_offset)
+        meta = f.read(meta_length)
+    if head[97] == 2:  # internal compression: gzip
+        meta = gzip.decompress(meta)
+    return {
+        "tile_type": head[99],  # 1 = vector tiles (MVT)
+        "min_zoom": head[100],
+        "max_zoom": head[101],
+        "metadata": json.loads(meta),
+    }
 
 
 def check_tiles(
     pmtiles_path: Path,
     expected: dict[str, dict],
-    min_zoom: int = MIN_ZOOM,
-    max_zoom: int = MAX_ZOOM,
+    points: dict[str, tuple[float, float]],
+    layer: str = schema.RISK_SOURCE_LAYER,
     image: str = TIPPECANOE_IMAGE,
-) -> dict[int, int]:
-    """Decode every zoom and check every block-face is there with all its properties.
+) -> dict[str, int]:
+    """Check the built tiles against the input, without decoding all of them.
 
-    `expected` is what validate_risk returns. Returns {zoom: block-faces found}.
+    1. The header: vector tiles at MIN_ZOOM to MAX_ZOOM, and tippecanoe's own count of
+       the features it read (metadata tilestats) equals the input's.
+    2. A sample (sample_tiles): each sampled block-face is in the tile holding its first
+       point, and every feature in those tiles carries exactly the input's properties.
+
+    `expected` is what validate_risk returns; `points` gives a point on each block-face.
+    Returns {"tiles": tiles decoded, "features": features in them}.
     Raises DockerError if anything is missing or changed.
     """
-    found: dict[int, int] = {}
-    for z in range(min_zoom, max_zoom + 1):
-        decoded = json.loads(_run(decode_command(pmtiles_path, z, image), "tippecanoe-decode"))
-        ids, different = compare_decoded(decoded, expected)
-        missing = expected.keys() - ids
+    head = read_header(pmtiles_path)
+    if (head["tile_type"], head["min_zoom"], head["max_zoom"]) != (1, MIN_ZOOM, MAX_ZOOM):
+        raise DockerError(
+            f"expected vector tiles at zooms {MIN_ZOOM}-{MAX_ZOOM}, got type "
+            f"{head['tile_type']} at {head['min_zoom']}-{head['max_zoom']}"
+        )
+    stats = head["metadata"].get("tilestats", {}).get("layers", [])
+    count = next((s.get("count") for s in stats if s.get("layer") == layer), None)
+    if count != len(expected):
+        raise DockerError(f"tiles hold {count} features in {layer!r}, input has {len(expected)}")
+
+    sample = sample_tiles(points)
+    out = _run(decode_command(pmtiles_path, list(sample), image), "tippecanoe-decode")
+    chunks = out.split(DECODE_END)[: len(sample)]
+    found = 0
+    for (tile, must_have), chunk in zip(sample.items(), chunks, strict=True):
+        decoded = json.loads(chunk) if chunk.strip() else {}
+        ids, different = compare_decoded(decoded, expected, layer)
+        missing = set(must_have) - ids
         if missing or different:
             raise DockerError(
-                f"zoom {z}: {len(missing)} block-faces missing (e.g. {sorted(missing)[:3]}), "
+                f"tile {tile}: {len(missing)} block-faces missing (e.g. {sorted(missing)[:3]}), "
                 f"{different} features with missing or changed properties"
             )
-        found[z] = len(ids)
-    return found
+        found += len(ids)
+    return {"tiles": len(sample), "features": found}
 
 
 def build_tiles(
@@ -270,17 +374,21 @@ def build_tiles(
     output_path: Path = DEFAULT_OUTPUT,
     image: str = TIPPECANOE_IMAGE,
     check: bool = True,
-) -> dict[int, int]:
+) -> dict[str, int]:
     """Validate the risk GeoJSON, tile it, and (by default) check the result.
 
-    Returns {zoom: block-faces found} from the check (empty if check=False).
+    Returns what check_tiles found (empty if check=False).
     """
     input_path, output_path = Path(input_path), Path(output_path)
-    expected = validate_risk(json.loads(input_path.read_text(encoding="utf-8")))
+    data = json.loads(input_path.read_text(encoding="utf-8"))
+    expected = validate_risk(data)
     ensure_image(image)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     _run(tippecanoe_command(input_path, output_path, image), "tippecanoe")
-    return check_tiles(output_path, expected, image=image) if check else {}
+    if not check:
+        return {}
+    points = {f["properties"]["id"]: first_point(f["geometry"]) for f in data["features"]}
+    return check_tiles(output_path, expected, points, image=image)
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -310,8 +418,10 @@ def main(argv: list[str] | None = None) -> None:
     size = args.output.stat().st_size
     print(f"wrote {args.output} ({size / 1024:,.0f} KB) from {args.input}")
     if found:
-        counts = ", ".join(f"z{z}: {n:,}" for z, n in found.items())
-        print(f"checked: every block-face with all properties at every zoom ({counts})")
+        print(
+            f"checked: feature count, and all {found['features']:,} block-faces in "
+            f"{found['tiles']} sampled tiles with all their properties"
+        )
 
 
 if __name__ == "__main__":

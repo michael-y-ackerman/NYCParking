@@ -16,7 +16,7 @@ import {
   RISK_LAYER_ID,
   RISK_SOURCE_ID,
 } from "../../layers/riskLayer";
-import { stayRisk, type BlockFaceProps } from "../../risk";
+import { RISK_MIN_ZOOM, stayRisk, type BlockFaceProps } from "../../risk";
 import {
   describeBlockFace,
   formatPercent,
@@ -131,11 +131,24 @@ export class NearbyFinder {
     this.render(true);
 
     const { lng, lat } = this.origin.place;
-    this.map.fitBounds(boundsAround(lng, lat, radiusMetersFor(minutes)), {
+    const options = {
       ...this.fitOptions(),
       maxZoom: MAX_FIT_ZOOM,
       essential: true,
-    });
+    };
+    // Curbs are drawn (and their tiles loaded) only from RISK_MIN_ZOOM (C3). If the whole
+    // walk fits only below that, show as much of it as fits there; curbs just off screen
+    // are in the loaded tiles and still ranked.
+    const radius = radiusMetersFor(minutes);
+    const fit = this.map.cameraForBounds(
+      boundsAround(lng, lat, radius),
+      options,
+    );
+    const shrink =
+      fit?.zoom !== undefined && fit.zoom < RISK_MIN_ZOOM
+        ? 2 ** (fit.zoom - RISK_MIN_ZOOM)
+        : 1;
+    this.map.fitBounds(boundsAround(lng, lat, radius * shrink), options);
     this.map.once("idle", () => {
       if (token !== this.token) return;
       this.rank();

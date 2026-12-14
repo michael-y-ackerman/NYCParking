@@ -1,7 +1,7 @@
 // A small bar chart of the hourly ticket chance for the hours ahead, as plain SVG markup.
 // No chart library: 12 bars don't need one, and it keeps the bundle small.
 
-import { hourKey, type BlockFaceProps } from "../../risk";
+import { hourlyRisk, type BlockFaceProps } from "../../risk";
 import {
   formatClock,
   formatHourOfWeek,
@@ -27,8 +27,8 @@ export function hourlySeries(
   count: number,
 ): number[] {
   return Array.from({ length: count }, (_, i) => {
-    const p = Number(props[hourKey(startHour + i)]);
-    return Number.isFinite(p) ? Math.min(Math.max(p, 0), 1) : 0;
+    const p = hourlyRisk(props, startHour + i);
+    return Math.min(Math.max(p, 0), 1);
   });
 }
 

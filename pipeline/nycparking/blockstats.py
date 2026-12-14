@@ -28,7 +28,7 @@ from pathlib import Path
 
 import duckdb
 
-from nycparking import config, fines, model, schema, tiles
+from nycparking import blockfaces, config, fines, model, schema, tiles
 
 OUT_FILE = config.PROCESSED_DIR / "blockstats" / "blockstats.geojson"
 TILES_FILE = config.TILES_DIR / "blockstats.pmtiles"
@@ -214,40 +214,19 @@ def features(source: dict, stats: dict[str, dict]) -> dict:
 def tippecanoe_command(input_path: Path, output_path: Path) -> list[str]:
     """tiles.py's command, with this file's layer name and title.
 
-    Same zooms and the same keep-everything options as the risk tiles, so a curb drawn
+    Same zoom and the same keep-everything options as the risk tiles, so a curb drawn
     on the map always has its stats in the loaded tiles.
     """
-    # TODO(follow-up): give tiles.tippecanoe_command layer and name parameters, and use
-    # them here instead of swapping the two arguments.
-    swap = {
-        f"--layer={schema.RISK_SOURCE_LAYER}": f"--layer={schema.BLOCKSTATS_SOURCE_LAYER}",
-        "--name=NYC parking ticket risk": "--name=NYC parking ticket history per block-face",
-    }
-    cmd = [swap.get(a, a) for a in tiles.tippecanoe_command(input_path, output_path)]
-    if not all(s in cmd for s in swap.values()):
-        raise RuntimeError("tiles.tippecanoe_command changed: update blockstats.swap")
-    return cmd
-
-
-def compare_decoded(decoded: dict, expected: dict[str, dict]) -> tuple[set[str], int]:
-    """IDs found in the decoded `blockstats` layer, and how many features differ from
-    `expected` (each curb's properties minus nulls)."""
-    ids: set[str] = set()
-    different = 0
-    for tile in decoded.get("features", []):
-        for layer in tile.get("features", []):
-            if layer.get("properties", {}).get("layer") != schema.BLOCKSTATS_SOURCE_LAYER:
-                continue
-            for f in layer.get("features", []):
-                props = f.get("properties", {})
-                ids.add(props.get("id"))
-                if props != expected.get(props.get("id")):
-                    different += 1
-    return ids, different
+    return tiles.tippecanoe_command(
+        input_path,
+        output_path,
+        layer=schema.BLOCKSTATS_SOURCE_LAYER,
+        name="NYC parking ticket history per block-face",
+    )
 
 
 def build_tiles(input_path: Path, output_path: Path, data: dict, check: bool = True) -> None:
-    """Tile the block-stats GeoJSON and (by default) check every curb survived intact."""
+    """Tile the block-stats GeoJSON and (by default) check it as tiles.check_tiles does."""
     tiles.ensure_image()
     output_path.parent.mkdir(parents=True, exist_ok=True)
     tiles._run(tippecanoe_command(input_path, output_path), "tippecanoe")
@@ -257,14 +236,8 @@ def build_tiles(input_path: Path, output_path: Path, data: dict, check: bool = T
         f["properties"]["id"]: {k: v for k, v in f["properties"].items() if v is not None}
         for f in data["features"]
     }
-    for z in range(tiles.MIN_ZOOM, tiles.MAX_ZOOM + 1):
-        decoded = json.loads(tiles._run(tiles.decode_command(output_path, z), "tippecanoe-decode"))
-        ids, different = compare_decoded(decoded, expected)
-        missing = expected.keys() - ids
-        if missing or different:
-            raise tiles.DockerError(
-                f"zoom {z}: {len(missing)} curbs missing, {different} with changed properties"
-            )
+    points = {f["properties"]["id"]: tiles.first_point(f["geometry"]) for f in data["features"]}
+    tiles.check_tiles(output_path, expected, points, layer=schema.BLOCKSTATS_SOURCE_LAYER)
 
 
 def summarize(stats: dict[str, dict]) -> None:
@@ -294,7 +267,7 @@ def main(argv: list[str] | None = None) -> None:
     print(f"fiscal years: {years}")
     con = duckdb.connect()
     n_years = load_tickets(con, years)
-    source = json.loads(model.BLOCKFACES_GEOJSON.read_text(encoding="utf-8"))
+    source = json.loads((blockfaces.OUT_DIR / "blockfaces.geojson").read_text(encoding="utf-8"))
     stats = curb_stats(curbs_from_geojson(source), *counts(con), n_years, years)
     summarize(stats)
     data = features(source, stats)

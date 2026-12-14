@@ -196,7 +196,7 @@ def test_tippecanoe_command_uses_its_own_layer(tmp_path):
     assert f"--layer={schema.RISK_SOURCE_LAYER}" not in cmd
 
 
-def test_compare_decoded():
+def test_compare_decoded_reads_its_own_layer():
     decoded = {
         "features": [
             {
@@ -213,8 +213,9 @@ def test_compare_decoded():
             }
         ]
     }
-    assert blockstats.compare_decoded(decoded, {"a": {"id": "a", "n": 1}}) == ({"a"}, 0)
-    assert blockstats.compare_decoded(decoded, {"a": {"id": "a", "n": 2}}) == ({"a"}, 1)
+    layer = schema.BLOCKSTATS_SOURCE_LAYER
+    assert tiles.compare_decoded(decoded, {"a": {"id": "a", "n": 1}}, layer) == ({"a"}, 0)
+    assert tiles.compare_decoded(decoded, {"a": {"id": "a", "n": 2}}, layer) == ({"a"}, 1)
 
 
 def _image_ready() -> bool:

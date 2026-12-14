@@ -4,7 +4,10 @@ import { createExpression } from "@maplibre/maplibre-gl-style-spec";
 import type { Map as MapLibreMap } from "maplibre-gl";
 import { describe, expect, it, vi } from "vitest";
 import {
+  hourlyRisk,
   HOURS_PER_WEEK,
+  packHourly,
+  RISK_MIN_ZOOM,
   RISK_SAMPLE_URL,
   RISK_SOURCE_LAYER,
   stayRisk,
@@ -13,6 +16,7 @@ import {
 import {
   addRiskLayer,
   chooseRiskData,
+  hourRisk,
   RISK_CASING_LAYER_ID,
   RISK_LAYER_ID,
   RISK_SOURCE_ID,
@@ -39,12 +43,12 @@ function fakeMap(layers: { id: string; type: string }[]) {
 }
 
 describe("riskColorExpression", () => {
-  it("reads the property for the given hour", () => {
-    expect(JSON.stringify(riskColorExpression(9))).toContain('["get","h9"]');
+  it("reads the given hour's character of the packed string", () => {
+    expect(JSON.stringify(riskColorExpression(9))).toContain(",9,10]");
   });
 
   it("wraps hours past the end of the week", () => {
-    expect(JSON.stringify(riskColorExpression(170))).toContain('["get","h2"]');
+    expect(JSON.stringify(riskColorExpression(170))).toContain(",2,3]");
   });
 
   it("has color stops in increasing order", () => {
@@ -63,11 +67,13 @@ function fakeBlockFace(): BlockFaceProps {
     to_street: "W 87 ST",
     side: "E",
     conf: 2,
+    h: packHourly(
+      Array.from({ length: HOURS_PER_WEEK }, (_, h) => ((h * 37) % 100) / 120), // 0 to ~0.83
+    )
+      .split("")
+      .map((c, h) => (h % 11 === 3 ? " " : c)) // a bad character: counts as 0
+      .join(""),
   } as BlockFaceProps;
-  for (let h = 0; h < HOURS_PER_WEEK; h++) {
-    if (h % 11 === 3) continue; // missing hour
-    props[`h${h}`] = ((h * 37) % 100) / 120; // 0 to ~0.83
-  }
   return props;
 }
 
@@ -110,17 +116,20 @@ describe("stayRiskExpression", () => {
   });
 
   it("is exactly the start hour's value for a 1-hour stay", () => {
-    expect(stayRiskExpression(9, 1)).toEqual(["coalesce", ["get", "h9"], 0]);
-    expect(evaluate(stayRiskExpression(9, 1), props)).toBe(props.h9);
+    expect(stayRiskExpression(9, 1)).toEqual(hourRisk(9));
+    expect(evaluate(stayRiskExpression(9, 1), props)).toBeCloseTo(
+      hourlyRisk(props, 9),
+      12,
+    );
   });
 
   it("reads each hour of a 24-hour stay once, wrapping past the end of the week", () => {
     const json = JSON.stringify(stayRiskExpression(160, 24));
-    expect(json.match(/"get"/g)).toHaveLength(24);
-    expect(json).toContain('["get","h167"]');
-    expect(json).toContain('["get","h0"]');
-    expect(json).toContain('["get","h15"]');
-    expect(json).not.toContain('["get","h16"]');
+    expect(json.match(/"slice"/g)).toHaveLength(24);
+    expect(json).toContain(",167,168]");
+    expect(json).toContain(",0,1]");
+    expect(json).toContain(",15,16]");
+    expect(json).not.toContain(",16,17]");
   });
 
   it("is 0 for a stay of no time", () => {
@@ -129,7 +138,7 @@ describe("stayRiskExpression", () => {
 
   it("caps stays at one week", () => {
     const json = JSON.stringify(stayRiskExpression(0, 1000));
-    expect(json.match(/"get"/g)).toHaveLength(HOURS_PER_WEEK);
+    expect(json.match(/"slice"/g)).toHaveLength(HOURS_PER_WEEK);
   });
 
   it("is a valid color expression for every stay length", () => {
@@ -184,6 +193,9 @@ describe("addRiskLayer", () => {
     expect(layer["source-layer"]).toBe(RISK_SOURCE_LAYER);
     expect(casingBefore).toBe("road-labels");
     expect(beforeId).toBe("road-labels");
+    // Curbs only when zoomed in, where the tiles have them.
+    expect(casing.minzoom).toBe(RISK_MIN_ZOOM);
+    expect(layer.minzoom).toBe(RISK_MIN_ZOOM);
   });
 
   it("adds the GeoJSON sample without a source layer", () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { BlockFaceProps } from "../../risk";
+import { packHourly, type BlockFaceProps } from "../../risk";
 import {
   boundsAround,
   MAX_RESULTS,
@@ -25,8 +25,8 @@ function curb(id: string, east: number, p: number, conf = 2): RiskFeature {
     to_street: null,
     side: "E",
     conf,
+    h: packHourly(Array(168).fill(p)),
   };
-  for (let h = 0; h < 168; h++) props[`h${h}`] = p;
   const x = LNG + east * PER_M_LNG;
   return {
     type: "Feature",
@@ -105,7 +105,8 @@ describe("rankNearby", () => {
 
   it("uses the whole stay, not just the first hour", () => {
     const calmThenBusy = curb("x", 50, 0);
-    (calmThenBusy.properties as BlockFaceProps).h1 = 0.9;
+    const calm = calmThenBusy.properties as BlockFaceProps;
+    calm.h = packHourly([0, 0.9, ...Array(166).fill(0)]);
     const steady = curb("y", 100, 0.1);
     expect(ids(rankNearby([calmThenBusy, steady], LNG, LAT, 5, 0, 1))).toEqual([
       "x",

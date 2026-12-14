@@ -11,10 +11,13 @@ import type {
   SourceSpecification,
 } from "maplibre-gl";
 import {
-  hourKey,
   HOURS_PER_WEEK,
+  RISK_LEVEL_CHARS,
+  RISK_LEVEL_MAX,
+  RISK_MIN_ZOOM,
   RISK_SAMPLE_URL,
   RISK_SOURCE_LAYER,
+  wrapHour,
 } from "../risk";
 
 export const RISK_SOURCE_ID = "risk";
@@ -129,6 +132,7 @@ export function riskCasingSpec(sourceLayer?: string): LineLayerSpecification {
     type: "line",
     source: RISK_SOURCE_ID,
     ...(sourceLayer ? { "source-layer": sourceLayer } : {}),
+    minzoom: RISK_MIN_ZOOM,
     layout: { "line-cap": "butt", "line-join": "round" },
     paint: {
       "line-color": "#ffffff",
@@ -138,9 +142,25 @@ export function riskCasingSpec(sourceLayer?: string): LineLayerSpecification {
   };
 }
 
-/** One hour's risk, read from the feature. Missing values count as 0 rather than breaking the layer. */
-function hourRisk(hour: number): ExpressionSpecification {
-  return ["coalesce", ["get", hourKey(hour)], 0];
+/**
+ * One hour's risk, decoded from the feature's packed `h` string (see hourlyRisk() in
+ * ../risk.ts): the hour's character → its level (0–90) → (level / 90)². A missing string
+ * or character counts as 0 rather than breaking the layer.
+ */
+export function hourRisk(hour: number): ExpressionSpecification {
+  const n = wrapHour(hour);
+  const char: ExpressionSpecification = [
+    "slice",
+    ["to-string", ["coalesce", ["get", "h"], ""]],
+    n,
+    n + 1,
+  ];
+  const level: ExpressionSpecification = [
+    "max",
+    ["index-of", char, RISK_LEVEL_CHARS],
+    0,
+  ];
+  return ["^", ["/", level, RISK_LEVEL_MAX], 2];
 }
 
 /**
@@ -202,6 +222,9 @@ export function riskLayerSpec(
     type: "line",
     source: RISK_SOURCE_ID,
     ...(sourceLayer ? { "source-layer": sourceLayer } : {}),
+    // No curbs when zoomed out: the tiles have none there (schema.RISK_TILE_ZOOM), and
+    // the sample GeoJSON behaves the same way.
+    minzoom: RISK_MIN_ZOOM,
     // Butt caps: round ones reach past the line's end and close blocks into boxes.
     layout: { "line-cap": "butt", "line-join": "round" },
     paint: {

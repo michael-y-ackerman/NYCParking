@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { BlockFaceProps } from "../../risk";
+import { packHourly, type BlockFaceProps } from "../../risk";
 import {
   carFromSpot,
   clearCar,
@@ -26,7 +26,7 @@ const props = {
   to_street: "W 80th St",
   side: "W",
   conf: 2,
-  h8: 0.4,
+  h: packHourly(Array.from({ length: 168 }, (_, h) => (h === 8 ? 0.25 : 0))),
 } as unknown as BlockFaceProps;
 
 describe("parked car storage", () => {
@@ -40,7 +40,7 @@ describe("parked car storage", () => {
 
   it("keeps all 168 hours, missing ones as 0", () => {
     expect(car.hourly).toHaveLength(168);
-    expect(car.hourly[8]).toBe(0.4);
+    expect(car.hourly[8]).toBe(0.25);
     expect(car.hourly[9]).toBe(0);
   });
 

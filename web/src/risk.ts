@@ -4,6 +4,12 @@
 /** Vector-tile source layer holding block-faces (production PMTiles). */
 export const RISK_SOURCE_LAYER = "blockfaces";
 
+/**
+ * The tiles hold block-faces at this zoom only (schema.RISK_TILE_ZOOM): the map stretches
+ * them when zoomed in further and draws no curbs when zoomed out past it.
+ */
+export const RISK_MIN_ZOOM = 14;
+
 /** Fake data in the contract's format, for development (GeoJSON). */
 export const RISK_SAMPLE_URL = "/sample/risk-sample.geojson";
 
@@ -12,7 +18,20 @@ export const HOURS_PER_WEEK = 168;
 /** 0 = low, 1 = medium, 2 = high. */
 export type Confidence = 0 | 1 | 2;
 
-/** Properties of one block-face feature. Also has h0 ... h167 (see hourKey). */
+/**
+ * One character per hour in `h`: character i stands for the probability
+ * (i / RISK_LEVEL_MAX) ** 2. Printable ASCII from "#" to "~" without the backslash
+ * (schema.RISK_LEVEL_CHARS). The square scale keeps small values apart.
+ */
+export const RISK_LEVEL_CHARS = Array.from(
+  { length: 0x7e - 0x23 + 1 },
+  (_, i) => String.fromCharCode(0x23 + i),
+)
+  .filter((c) => c !== "\\")
+  .join("");
+export const RISK_LEVEL_MAX = RISK_LEVEL_CHARS.length - 1; // 90
+
+/** Properties of one block-face feature. */
 export interface BlockFaceProps {
   id: string;
   street: string;
@@ -21,8 +40,12 @@ export interface BlockFaceProps {
   to_street: string | null;
   side: "N" | "S" | "E" | "W";
   conf: Confidence;
-  /** Chance of at least one ticket-writing agent visit in hour n (agents who write nothing are invisible). */
-  [hourly: `h${number}`]: number;
+  /**
+   * 168 characters, one per hour of the week: the chance of at least one ticket-writing
+   * agent visit in that hour (agents who write nothing are invisible). Read it with
+   * hourlyRisk().
+   */
+  h: string;
 }
 
 /** Hour-of-week index for a NYC local time: 0 = Monday 00:00 ... 167 = Sunday 23:00. */
@@ -41,8 +64,30 @@ export function hourOfWeek(date: Date): number {
   return day * 24 + hour;
 }
 
-export function hourKey(index: number): `h${number}` {
-  return `h${((index % HOURS_PER_WEEK) + HOURS_PER_WEEK) % HOURS_PER_WEEK}`;
+/** An hour index wrapped into 0 ... 167 (168 = next Monday 00:00 = 0). */
+export function wrapHour(index: number): number {
+  return ((index % HOURS_PER_WEEK) + HOURS_PER_WEEK) % HOURS_PER_WEEK;
+}
+
+/**
+ * The chance (0–1) of an agent visit in hour `index` of the week (wrapped past Sunday
+ * night). 0 if the hour is missing or not a risk level.
+ */
+export function hourlyRisk(
+  props: Pick<BlockFaceProps, "h">,
+  index: number,
+): number {
+  const char = String(props.h ?? "").charAt(wrapHour(index));
+  const level = char ? RISK_LEVEL_CHARS.indexOf(char) : -1;
+  return level < 0 ? 0 : (level / RISK_LEVEL_MAX) ** 2;
+}
+
+/** 168 probabilities (0–1) → the packed `h` string (as schema.pack_hourly; for tests). */
+export function packHourly(values: readonly number[]): string {
+  return Array.from({ length: HOURS_PER_WEEK }, (_, i) => {
+    const p = Math.min(Math.max(Number(values[i]) || 0, 0), 1);
+    return RISK_LEVEL_CHARS[Math.round(Math.sqrt(p) * RISK_LEVEL_MAX)];
+  }).join("");
 }
 
 /**
@@ -62,7 +107,7 @@ export function stayRisk(
   let safe = 1;
   for (let i = startHour; remaining > 0; i++) {
     const fraction = Math.min(remaining, 1);
-    const p = props[hourKey(i)] ?? 0;
+    const p = hourlyRisk(props, i);
     safe *= Math.pow(1 - p, fraction);
     remaining -= fraction;
   }
