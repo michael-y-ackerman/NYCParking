@@ -29,6 +29,7 @@ export const DISCLAIMER: string[] = [
   "It only sees tickets that were written, not every car that was parked illegally. A block with few tickets isn't necessarily safe: it may be quiet, its rules may have changed, or the data may have gaps.",
   "Enforcement changes over time, and some spots have very little data. The confidence level tells you how much each estimate has to go on.",
   "A low risk doesn't mean parking is allowed. Always follow the posted signs.",
+  "This site isn't legal advice, and it isn't responsible for any ticket you get.",
 ];
 
 export const CREDITS_HEADING = "Data and map credits";
