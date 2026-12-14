@@ -223,3 +223,27 @@ for (const [width, height] of [
       .toBe(true);
   });
 }
+
+// The side card used to cover the time bar and the notice's button at 640-720px wide (W33).
+for (const [width, height] of [
+  [640, 360],
+  [667, 375],
+  [700, 500],
+  [844, 390],
+]) {
+  test(`the spot card leaves the controls clear at ${width}x${height}`, async ({
+    page,
+  }, info) => {
+    test.skip(info.project.name !== "phone", "phone screens only");
+    await page.setViewportSize({ width, height });
+    await page.getByRole("combobox", { name: /search/i }).fill("200 W 79th St");
+    await page.getByRole("option", { name: W79_RESULT.label }).click();
+    await expect(panel(page).locator(".spot-percent")).toBeVisible();
+
+    const card = await panel(page).boundingBox();
+    for (const selector of [".time-ctrl", ".about-notice"]) {
+      const box = await page.locator(selector).boundingBox();
+      expect(box!.x + box!.width, selector).toBeLessThanOrEqual(card!.x);
+    }
+  });
+}
