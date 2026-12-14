@@ -22,6 +22,10 @@ How a block-face is built:
   width, so the two sides don't overlap on the map, and trimmed at each end by half the
   cross street's width plus a small gap (more where the two meet at a slant), so it stops
   short of the cross street's curbs.
+- A divided street (Broadway, parts of Riverside Dr) has one middle line with no width,
+  plus a line per roadbed. Its curbs go at the outer edge of the roadbed on each side.
+- Where two curbs still cross near their ends (the sharp tips where Broadway cuts across an
+  avenue), both are cut back to short of the crossing.
 
 LION street codes are the borough digit plus the 5-digit DOF street code that parking
 tickets carry (LION '113610' = ticket street_code1 13610, Broadway in Manhattan).
@@ -35,7 +39,9 @@ import struct
 import zipfile
 from collections import defaultdict
 from dataclasses import dataclass, field
+from itertools import accumulate, combinations
 from pathlib import Path
+from statistics import median
 
 import duckdb
 import requests
@@ -60,6 +66,10 @@ STREET_FEATURE_TYPES = ("0", "6", "A")
 # RB_Layer: G generic center line of a divided street, B both (undivided street),
 # R individual roadbeds. G + B gives one center line per street.
 CENTERLINE_LAYERS = ("G", "B")
+ROADBED_LAYERS = ("R",)
+MAX_ROADBED_FT = 125.0  # farthest a roadbed is looked for from its street's middle line
+MAX_ROADBED_SINE = 0.35  # roadbeds must run within 20 degrees of the middle line
+ROADBED_SAMPLES = (0.25, 0.5, 0.75)  # where along a segment to look sideways for them
 # RW_TYPE (roadway type). Paths (6), step streets (7) and driveways (8) are dropped:
 # they don't end a block. Highways (2), ramps (9) and connectors (12) are kept to find
 # intersections but get no block-faces; so do park drives (NonPed 'D') and roads closed
@@ -77,6 +87,7 @@ DEFAULT_STREET_WIDTH_FT = 30.0
 MIN_OFFSET_FT, MAX_OFFSET_FT = 8.0, 35.0
 CORNER_GAP_FT = 6.0
 MAX_TRIM_SHARE = 0.3  # of the block's length, per end, so short blocks keep a line
+CROSSING_CELL_FT = 200.0  # grid used to find curbs that cross each other
 MIN_CROSSING_SINE = 0.5  # sharper meetings than 30 degrees are trimmed as if 30
 CONTINUATION_SINE = 0.35  # under 20 degrees a street carries on from this one, not across it
 ARC_STEP_DEGREES = 5.0
@@ -286,6 +297,54 @@ def _cut(pts: list[Point], dist: float, from_end: bool = False) -> list[Point]:
     return out[::-1] if from_end else out
 
 
+def _crossing(a: Point, b: Point, c: Point, d: Point) -> tuple[float, float] | None:
+    """Where pieces a-b and c-d cross, as the share of the way along each; None if not."""
+    rx, ry, sx, sy = b[0] - a[0], b[1] - a[1], d[0] - c[0], d[1] - c[1]
+    cross = rx * sy - ry * sx
+    if not cross:
+        return None
+    t = ((c[0] - a[0]) * sy - (c[1] - a[1]) * sx) / cross
+    u = ((c[0] - a[0]) * ry - (c[1] - a[1]) * rx) / cross
+    return (t, u) if 0 <= t <= 1 and 0 <= u <= 1 else None
+
+
+def uncross_curbs(curbs: list[list[Point]]) -> list[list[Point]]:
+    """Cut curbs that cross near their ends back to CORNER_GAP_FT short of the crossing.
+
+    A crossing farther than MAX_TRIM_SHARE from both ends of a curb (an overpass, say)
+    leaves that curb alone.
+    """
+    cells: dict[tuple[int, int], list[tuple[int, float, Point, Point]]] = defaultdict(list)
+    lengths = []
+    for i, pts in enumerate(curbs):
+        along = 0.0  # feet from the start of the curb to the start of this piece
+        for a, b in zip(pts, pts[1:], strict=False):
+            xs = sorted(int(x // CROSSING_CELL_FT) for x in (a[0], b[0]))
+            ys = sorted(int(y // CROSSING_CELL_FT) for y in (a[1], b[1]))
+            for x in range(xs[0], xs[1] + 1):
+                for y in range(ys[0], ys[1] + 1):
+                    cells[(x, y)].append((i, along, a, b))
+            along += math.dist(a, b)
+        lengths.append(along)
+
+    cuts = [[0.0, 0.0] for _ in curbs]  # feet to drop from the start and the end
+    for pieces in cells.values():
+        for (i, along_i, a, b), (j, along_j, c, d) in combinations(pieces, 2):
+            if i == j or not (hit := _crossing(a, b, c, d)):
+                continue
+            for curb, at in (
+                (i, along_i + hit[0] * math.dist(a, b)),
+                (j, along_j + hit[1] * math.dist(c, d)),
+            ):
+                end = int(at > lengths[curb] / 2)
+                tail = lengths[curb] - at if end else at
+                if tail <= lengths[curb] * MAX_TRIM_SHARE:
+                    cuts[curb][end] = max(cuts[curb][end], tail + CORNER_GAP_FT)
+    return [
+        trim_polyline(pts, *cut) if any(cut) else pts for pts, cut in zip(curbs, cuts, strict=True)
+    ]
+
+
 def compass_side(pts: list[Point]) -> str:
     """Which side of the street ('N','E','S','W') a curb-on-the-right line is on."""
     sx = sy = 0.0
@@ -367,6 +426,14 @@ class Segment:
     width_ft: float | None = None  # StreetWidth_Min
     parking_lanes: int | None = None  # Number_Park_Lanes
     parkable: bool = True  # False for highways, ramps, park drives, paths: no curb parking
+    # Middle line to outer curb (left, right of From -> To), from the roadbeds. Divided
+    # streets only; None where no roadbed was found.
+    outer_ft: tuple[float | None, float | None] = (None, None)
+
+
+def curb_half_width(seg: Segment) -> float:
+    """Distance from a segment's center line to its farther curb, in feet."""
+    return max((d for d in seg.outer_ft if d is not None), default=half_width(seg.width_ft))
 
 
 @dataclass
@@ -401,6 +468,79 @@ class Blockface:
     curb: list[Point] = field(default_factory=list)  # offset and trimmed, EPSG:2263
 
 
+# ---------------------------------------------------------------------------
+# Divided streets: how far out the curbs are
+# ---------------------------------------------------------------------------
+def _sideways_hit(p: Point, normal: Point, a: Point, b: Point) -> float | None:
+    """Signed distance from p along `normal` to the piece a-b, or None if the line
+    misses it or the piece isn't roughly square to `normal`."""
+    ex, ey = b[0] - a[0], b[1] - a[1]
+    cross = normal[0] * ey - normal[1] * ex
+    if abs(cross) < math.hypot(ex, ey) * math.sqrt(1 - MAX_ROADBED_SINE**2) or not cross:
+        return None
+    qx, qy = a[0] - p[0], a[1] - p[1]
+    along = (qx * normal[1] - qy * normal[0]) / cross  # 0 at a, 1 at b
+    if not -1e-9 <= along <= 1 + 1e-9:
+        return None
+    return (qx * ey - qy * ex) / cross
+
+
+def add_outer_widths(segments: list[Segment], roadbeds: list[Segment]) -> None:
+    """Set outer_ft on segments without a width, from the same street's roadbeds.
+
+    LION has no ID linking a roadbed to its middle line, so look sideways from a few
+    points and take the farthest roadbed edge on each side.
+    """
+    pieces: dict[str, list[tuple[Point, Point, float]]] = defaultdict(list)
+    for r in roadbeds:
+        for a, b in zip(r.points, r.points[1:], strict=False):
+            pieces[r.street_code].append((a, b, half_width(r.width_ft)))
+    for s in segments:
+        if s.width_ft or s.street_code not in pieces:
+            continue
+        total = polyline_length(s.points)
+        found: tuple[list[float], list[float]] = ([], [])  # left, right
+        for share in ROADBED_SAMPLES:
+            p, ahead = _cut(s.points, total * share)[:2]
+            dx, dy = _direction(p, ahead)
+            farthest = [0.0, 0.0]
+            for a, b, half in pieces[s.street_code]:
+                t = _sideways_hit(p, (dy, -dx), a, b)  # positive: to the right
+                if t is not None and abs(t) <= MAX_ROADBED_FT:
+                    side = int(t > 0)
+                    farthest[side] = max(farthest[side], abs(t) + half)
+            for side, dist in enumerate(farthest):
+                if dist:
+                    found[side].append(max(dist, half_width(None)))
+        s.outer_ft = tuple(median(v) if v else None for v in found)
+
+
+def _chain_offset(chain: list["_Edge"]) -> float:
+    """Center line to curb for one block-face: the roadbeds' outer edge on a divided
+    street (on the other side if this one has none), else half the street width."""
+    for flip in (False, True):
+        found = [
+            (d, polyline_length(e.points))
+            for e in chain
+            if (d := e.seg.outer_ft[(e.lr == "R") != flip]) is not None
+        ]
+        if found:
+            return _weighted_median(found)
+    widths = [e.seg.width_ft for e in chain if e.seg.width_ft]
+    return half_width(max(widths) if widths else None)
+
+
+def _weighted_median(values: list[tuple[float, float]]) -> float:
+    """The value at the halfway point of the total weight; values are (value, weight)."""
+    ordered = sorted(values)
+    half = sum(weight for _, weight in ordered) / 2
+    running = accumulate(weight for _, weight in ordered)
+    return next(v for (v, _), total in zip(ordered, running, strict=True) if total >= half)
+
+
+# ---------------------------------------------------------------------------
+# Building
+# ---------------------------------------------------------------------------
 def _edges(seg: Segment) -> list[_Edge]:
     # Walking From -> To, LION's right side is on the right; walking back, the left is.
     return [
@@ -425,7 +565,7 @@ def build_blockfaces(segments: list[Segment]) -> list[Blockface]:
         for n in (s.node_from, s.node_to):
             node_codes[n].add(s.street_code)
             degree[(s.street_code, n)] += 1
-        half = half_width(s.width_ft)
+        half = curb_half_width(s)
         arms[s.node_from].append((s.street_code, _direction(*s.points[:2]), half))
         arms[s.node_to].append((s.street_code, _direction(*s.points[:-3:-1]), half))
 
@@ -486,7 +626,8 @@ def build_blockfaces(segments: list[Segment]) -> list[Blockface]:
             for c, direction, half in arms[node]
             if c != code
         ]
-        return max((t for t in trims if t is not None), default=offset)
+        fallback = min(offset, MAX_OFFSET_FT)
+        return max((t for t in trims if t is not None), default=fallback)
 
     result = []
     for chain in chains:
@@ -518,11 +659,7 @@ def build_blockfaces(segments: list[Segment]) -> list[Blockface]:
                 centerline=pts,
             )
         )
-        # TODO(follow-up): LION gives divided streets' center lines (Broadway) no width, so
-        # their curbs are drawn 15 ft from the middle; take it from the roadbeds.
-        widths = [e.seg.width_ft for e in chain if e.seg.width_ft]
-        width = max(widths) if widths else None
-        offset = half_width(width)
+        offset = _chain_offset(chain)
         longest = result[-1].length_ft * MAX_TRIM_SHARE
         # Directions from each corner into the block; the curb is right of travel.
         head, tail = _direction(*pts[:2]), _direction(*pts[:-3:-1])
@@ -531,6 +668,8 @@ def build_blockfaces(segments: list[Segment]) -> list[Blockface]:
         result[-1].curb = trim_polyline(
             offset_polyline(pts, offset), min(start, longest), min(end, longest)
         )
+    for face, curb in zip(result, uncross_curbs([f.curb for f in result]), strict=True):
+        face.curb = curb
     return result
 
 
@@ -566,8 +705,9 @@ def read_segments(
     con: duckdb.DuckDBPyConnection,
     gdb: Path,
     bbox: tuple[float, float, float, float] | None = None,
+    layers: tuple[str, ...] = CENTERLINE_LAYERS,
 ) -> list[Segment]:
-    """Street center-line segments from LION, one row per SegmentID."""
+    """Street segments from LION's chosen RB_Layers, one row per SegmentID."""
     where = ""
     if bbox:
         x0, y0, x1, y1 = bbox
@@ -576,7 +716,7 @@ def read_segments(
             f"and least(YFrom, YTo) <= {y1} and greatest(YFrom, YTo) >= {y0}"
         )
     ft = ", ".join(f"'{t}'" for t in STREET_FEATURE_TYPES)
-    rb = ", ".join(f"'{t}'" for t in CENTERLINE_LAYERS)
+    rb = ", ".join(f"'{t}'" for t in layers)
     nonroad = ", ".join(f"'{t}'" for t in NON_ROAD_TYPES)
     curb = ", ".join(f"'{t}'" for t in CURB_ROAD_TYPES)
     nonped = ", ".join(f"'{t}'" for t in NO_CURB_NONPED)
@@ -638,6 +778,8 @@ def build(
     bbox = _precinct_bbox_2263(con, precincts) if precincts else None
     segments = read_segments(con, gdb, bbox)
     print(f"  {len(segments):,} LION street segments", flush=True)
+    roadbeds = read_segments(con, gdb, bbox, ROADBED_LAYERS)
+    add_outer_widths(segments, [r for r in roadbeds if r.parkable])
     blockfaces = build_blockfaces(segments)
     print(f"  {len(blockfaces):,} block-faces before the precinct filter", flush=True)
 
