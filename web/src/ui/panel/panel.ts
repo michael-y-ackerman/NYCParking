@@ -332,7 +332,9 @@ export class SpotPanel {
         this.close();
         // The whole area may fit only below the zoom where curbs are drawn (C3): then
         // show its middle at that zoom instead.
-        const camera = this.map.cameraForBounds(coverage, { padding: 40 });
+        const camera = this.map.cameraForBounds(coverage.bounds, {
+          padding: 40,
+        });
         this.map.easeTo({
           ...camera,
           zoom: Math.max(camera?.zoom ?? 0, RISK_MIN_ZOOM + 0.5),

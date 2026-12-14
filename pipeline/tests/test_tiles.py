@@ -1,5 +1,7 @@
 import copy
+import gzip
 import json
+import struct
 import subprocess
 
 import pytest
@@ -248,3 +250,86 @@ def test_check_tiles_catches_a_changed_value(tmp_path):
         tiles.check_tiles(out, expected, points)
     with pytest.raises(tiles.DockerError, match="input has 3"):
         tiles.check_tiles(out, {**expected, "extra": {}}, {**points, "extra": (0, 0)})
+
+
+# --- coverage outline (W15) ---------------------------------------------------
+
+
+def _write_lines(path, lines) -> None:
+    features = [
+        {"type": "Feature", "properties": {}, "geometry": {"type": "LineString", "coordinates": c}}
+        for c in lines
+    ]
+    path.write_text(json.dumps({"type": "FeatureCollection", "features": features}))
+
+
+def _covered(outline: dict, lon: float, lat: float) -> bool:
+    for polygon in outline["coordinates"]:
+        crossings = 0
+        for ring in polygon:
+            for (x1, y1), (x2, y2) in zip(ring, ring[1:], strict=False):
+                if (y1 > lat) != (y2 > lat) and lon < x1 + (lat - y1) * (x2 - x1) / (y2 - y1):
+                    crossings += 1
+        if crossings % 2:
+            return True
+    return False
+
+
+def _square(lon: float, lat: float, size: float) -> list:
+    return [
+        [lon, lat],
+        [lon + size, lat],
+        [lon + size, lat + size],
+        [lon, lat + size],
+        [lon, lat],
+    ]
+
+
+def test_coverage_outline_reaches_the_radius_and_no_further(tmp_path):
+    path = tmp_path / "risk.geojson"
+    _write_lines(path, [[[-73.98, 40.78], [-73.978, 40.78]]])  # ~170 m, west to east
+    outline = tiles.coverage_outline(path, radius_m=60)
+    assert outline["type"] == "MultiPolygon"
+    assert _covered(outline, -73.979, 40.78)
+    assert _covered(outline, -73.979, 40.78045)  # 50 m north
+    assert not _covered(outline, -73.979, 40.7807)  # 78 m north
+
+
+def test_coverage_outline_fills_small_holes_and_keeps_big_ones(tmp_path):
+    path = tmp_path / "risk.geojson"
+    # A block ring ~250 m a side (hole about 2 ha) and one ~1 km a side (about 80 ha).
+    _write_lines(path, [_square(-73.99, 40.78, 0.003), _square(-73.97, 40.78, 0.011)])
+    outline = tiles.coverage_outline(path)
+    assert len(outline["coordinates"]) == 2
+    assert _covered(outline, -73.9885, 40.7815)  # middle of the small ring
+    assert not _covered(outline, -73.9645, 40.7855)  # middle of the big one
+
+
+@pytest.mark.parametrize("compression", [1, 2])  # none, gzip
+def test_add_metadata_keeps_the_other_sections(tmp_path, compression):
+    meta = json.dumps({"name": "x"}).encode()
+    if compression == 2:
+        meta = gzip.compress(meta)
+    sections = [b"root-directory", meta, b"leaf-directories", b"tile-data"]
+    header = bytearray(127)
+    header[:8] = b"PMTiles\x03"
+    header[97] = compression
+    header[99] = 1
+    offset = 127
+    for i, section in enumerate(sections):
+        struct.pack_into("<QQ", header, 8 + 16 * i, offset, len(section))
+        offset += len(section)
+    path = tmp_path / "t.pmtiles"
+    path.write_bytes(bytes(header) + b"".join(sections))
+
+    tiles.add_metadata(path, {"coverage": {"type": "MultiPolygon", "coordinates": []}})
+
+    data = path.read_bytes()
+    values = struct.unpack("<8Q", data[8:72])
+    out = [data[o : o + n] for o, n in zip(values[::2], values[1::2], strict=True)]
+    assert [out[0], out[2], out[3]] == [sections[0], sections[2], sections[3]]
+    assert values[-2] + values[-1] == len(data)
+    assert tiles.read_header(path)["metadata"] == {
+        "name": "x",
+        "coverage": {"type": "MultiPolygon", "coordinates": []},
+    }

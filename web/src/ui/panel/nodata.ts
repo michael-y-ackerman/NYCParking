@@ -1,10 +1,10 @@
 // What to say when a searched address or the user's location has no block-face nearby.
-// Two cases, told apart by the risk data's extent (see layers/coverage.ts):
+// Two cases, told apart by the area the risk data covers (see layers/coverage.ts):
 //  - "outside": beyond the area we have data for. Offer to go back to it.
 //  - "nearby": inside that area, just not next to a curb with data (a park, a highway, the
 //    middle of a big block). Also used when the area isn't known, since it's never wrong.
 
-import { isInsideBounds, type Bounds } from "../../layers/coverage";
+import { isCovered, type Coverage } from "../../layers/coverage";
 
 /** Plain-English name of the area with data. Update when coverage grows. */
 export const COVERAGE_NAME = "the Upper West Side";
@@ -19,11 +19,11 @@ export interface NoDataMessage {
 }
 
 export function noDataKind(
-  coverage: Bounds | null,
+  coverage: Coverage | null,
   lng: number,
   lat: number,
 ): NoDataKind {
-  return coverage && !isInsideBounds(coverage, lng, lat) ? "outside" : "nearby";
+  return coverage && !isCovered(coverage, lng, lat) ? "outside" : "nearby";
 }
 
 export function noDataMessage(kind: NoDataKind): NoDataMessage {

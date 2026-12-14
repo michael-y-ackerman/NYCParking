@@ -1,10 +1,14 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   bboxOfGeoJSON,
   boundsFromTileJSON,
+  isCovered,
   isInsideBounds,
+  outlineFromMetadata,
+  type Outline,
   riskCoverage,
 } from "./coverage";
+import { PMTiles } from "pmtiles";
 import type { Map as MapLibreMap } from "maplibre-gl";
 
 const line = (coords: [number, number][]) => ({
@@ -96,6 +100,61 @@ describe("isInsideBounds", () => {
   });
 });
 
+const square = (w: number, s: number, size: number): [number, number][] => [
+  [w, s],
+  [w + size, s],
+  [w + size, s + size],
+  [w, s + size],
+  [w, s],
+];
+
+describe("outlineFromMetadata", () => {
+  it("reads a MultiPolygon under the coverage key", () => {
+    const coordinates = [[square(0, 0, 1)]];
+    expect(
+      outlineFromMetadata({
+        coverage: { type: "MultiPolygon", coordinates },
+      }),
+    ).toEqual(coordinates);
+  });
+
+  it("returns null when it's missing, empty or another shape", () => {
+    expect(outlineFromMetadata(undefined)).toBe(null);
+    expect(outlineFromMetadata({ name: "x" })).toBe(null);
+    expect(
+      outlineFromMetadata({
+        coverage: { type: "MultiPolygon", coordinates: [] },
+      }),
+    ).toBe(null);
+    expect(outlineFromMetadata({ coverage: { type: "Polygon" } })).toBe(null);
+  });
+});
+
+describe("isCovered", () => {
+  const bounds: [[number, number], [number, number]] = [
+    [0, 0],
+    [30, 10],
+  ];
+  // Two areas; the first has a hole.
+  const outline: Outline = [
+    [square(0, 0, 10), square(4, 4, 2)],
+    [square(20, 0, 10)],
+  ];
+
+  it("follows the outline and its holes, not the box", () => {
+    const coverage = { bounds, outline };
+    expect(isCovered(coverage, 2, 2)).toBe(true);
+    expect(isCovered(coverage, 25, 5)).toBe(true);
+    expect(isCovered(coverage, 5, 5)).toBe(false); // in the hole
+    expect(isCovered(coverage, 15, 5)).toBe(false); // between the two areas
+  });
+
+  it("falls back to the box without an outline", () => {
+    expect(isCovered({ bounds, outline: null }, 15, 5)).toBe(true);
+    expect(isCovered({ bounds, outline: null }, 31, 5)).toBe(false);
+  });
+});
+
 describe("riskCoverage", () => {
   const mapWith = (source: unknown) =>
     ({ getSource: () => source }) as unknown as MapLibreMap;
@@ -113,18 +172,49 @@ describe("riskCoverage", () => {
         ],
       }),
     };
-    expect(await riskCoverage(mapWith(source))).toEqual([
-      [-73.98, 40.78],
-      [-73.97, 40.79],
-    ]);
+    expect(await riskCoverage(mapWith(source))).toEqual({
+      bounds: [
+        [-73.98, 40.78],
+        [-73.97, 40.79],
+      ],
+      outline: null,
+    });
   });
 
-  it("reads a vector source's declared bounds", async () => {
-    const source = { type: "vector", bounds: [-74, 40.7, -73.9, 40.8] };
-    expect(await riskCoverage(mapWith(source))).toEqual([
-      [-74, 40.7],
-      [-73.9, 40.8],
-    ]);
+  const vector = (url: string) => ({
+    type: "vector",
+    url: `pmtiles://${url}`,
+    bounds: [-74, 40.7, -73.9, 40.8],
+  });
+  const bounds = [
+    [-74, 40.7],
+    [-73.9, 40.8],
+  ];
+
+  it("reads a vector source's bounds and outline, the outline once", async () => {
+    const coordinates = [[square(-74, 40.7, 0.05)]];
+    const read = vi.spyOn(PMTiles.prototype, "getMetadata").mockResolvedValue({
+      coverage: { type: "MultiPolygon", coordinates },
+    });
+    const map = mapWith(vector("https://example.test/a.pmtiles"));
+    const expected = { bounds, outline: coordinates };
+    expect(await riskCoverage(map)).toEqual(expected);
+    expect(await riskCoverage(map)).toEqual(expected);
+    expect(read).toHaveBeenCalledTimes(1);
+    read.mockRestore();
+  });
+
+  it("keeps the bounds if the metadata can't be read, and retries", async () => {
+    const read = vi
+      .spyOn(PMTiles.prototype, "getMetadata")
+      .mockRejectedValue(new Error("offline"));
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const map = mapWith(vector("https://example.test/b.pmtiles"));
+    expect(await riskCoverage(map)).toEqual({ bounds, outline: null });
+    expect(await riskCoverage(map)).toEqual({ bounds, outline: null });
+    expect(read).toHaveBeenCalledTimes(2);
+    read.mockRestore();
+    spy.mockRestore();
   });
 
   it("returns null without a source or when reading fails", async () => {
