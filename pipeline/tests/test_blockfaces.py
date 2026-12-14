@@ -251,3 +251,91 @@ def test_loop_without_intersections():
 )
 def test_is_foot_path(street, traffic, expected):
     assert bf.is_foot_path(street, traffic) is expected
+
+
+# --- divided streets --------------------------------------------------------
+
+
+def _divided():
+    """A north-running avenue with no width of its own, and a 40 ft roadbed on each side."""
+    avenue = Segment("0000001", "BROADWAY", "113610", "A", "B", [(0, 0), (0, 300)])
+    roadbeds = [
+        Segment("0000002", "BROADWAY", "113610", "C", "D", [(30, 0), (30, 300)], width_ft=40),
+        # Digitized southbound, as one-way roadbeds are.
+        Segment("0000003", "BROADWAY", "113610", "E", "F", [(-32, 300), (-32, 0)], width_ft=40),
+    ]
+    return avenue, roadbeds
+
+
+def test_divided_street_curbs_are_at_the_roadbeds_outer_edges():
+    avenue, roadbeds = _divided()
+    bf.add_outer_widths([avenue], roadbeds)
+    assert avenue.outer_ft == (52, 50)  # left, right of northbound travel
+    faces = {f.side: f for f in bf.build_blockfaces([avenue])}
+    assert {x for x, _ in faces["E"].curb} == {50}
+    assert {x for x, _ in faces["W"].curb} == {-52}
+    # No cross street: the ends are trimmed by no more than an ordinary street's offset.
+    assert faces["E"].curb[0] == pytest.approx((50, bf.MAX_OFFSET_FT))
+
+
+def test_cross_streets_stop_clear_of_a_divided_street():
+    avenue, roadbeds = _divided()
+    bf.add_outer_widths([avenue], roadbeds)
+    street = Segment("0000004", "WEST 90 STREET", "100090", "W", "A", [(-300, 0), (0, 0)])
+    face = next(
+        f
+        for f in bf.build_blockfaces([avenue, street])
+        if f.segment_ids == ["0000004"] and f.side == "N"
+    )
+    assert face.curb[0] == pytest.approx((-52 - bf.CORNER_GAP_FT, 15))
+
+
+def test_one_roadbed_sets_both_curbs():
+    avenue, roadbeds = _divided()
+    bf.add_outer_widths([avenue], roadbeds[:1])
+    assert avenue.outer_ft == (None, 50)
+    assert {abs(x) for f in bf.build_blockfaces([avenue]) for x, _ in f.curb} == {50}
+
+
+@pytest.mark.parametrize(
+    "code, points",
+    [
+        ("199999", [(30, 0), (30, 300)]),  # another street
+        ("113610", [(0, 150), (100, 150)]),  # runs across, not alongside
+        ("113610", [(200, 0), (200, 300)]),  # too far away
+    ],
+)
+def test_unrelated_roadbeds_are_ignored(code, points):
+    avenue, _ = _divided()
+    bf.add_outer_widths([avenue], [Segment("0000002", "X", code, "C", "D", points, width_ft=40)])
+    assert avenue.outer_ft == (None, None)
+
+
+def test_street_with_its_own_width_ignores_roadbeds():
+    avenue, roadbeds = _divided()
+    avenue.width_ft = 60
+    bf.add_outer_widths([avenue], roadbeds)
+    assert avenue.outer_ft == (None, None)
+
+
+# --- crossing curbs ---------------------------------------------------------
+
+
+def test_curbs_crossing_near_their_ends_are_cut_back():
+    across = [(0.0, 0.0), (100.0, 0.0)]
+    up = [(90.0, -10.0), (90.0, 90.0)]
+    gap = bf.CORNER_GAP_FT
+    cut_across, cut_up = bf.uncross_curbs([across, up])
+    assert cut_across == [(0, 0), pytest.approx((90 - gap, 0))]
+    assert cut_up == [pytest.approx((90, gap)), (90, 90)]
+
+
+def test_a_crossing_mid_block_is_left_alone():
+    # An overpass: neither curb ends here. A T: only the stem is cut.
+    across = [(0.0, 0.0), (400.0, 0.0)]
+    over = [(200.0, -200.0), (200.0, 200.0)]
+    assert bf.uncross_curbs([across, over]) == [across, over]
+    stem = [(200.0, -10.0), (200.0, 200.0)]
+    cut_across, cut_stem = bf.uncross_curbs([across, stem])
+    assert cut_across == across
+    assert cut_stem == [pytest.approx((200, bf.CORNER_GAP_FT)), (200, 200)]
