@@ -6,8 +6,7 @@ Project details live in PROJECT.md. Don't read it all: read only your task's row
 
 ## How to work with the user
 
-- Plan before coding, then build in small steps the user can see and review.
-- Point out tradeoffs and weak spots.
+- Plan before coding, point out tradeoffs and weak spots.
 - Explain things in plain language. The user is new to some of this tooling.
 - Treat the Decisions table in PROJECT.md as settled. Reopen a decision only with a new reason, and say what it is.
 - When something is decided or done, update PROJECT.md (decisions, stack, roadmap checkboxes) rather than creating new doc files. Docs are limited to four: PROJECT.md (owner), CLAUDE.md (Claude), README.md (visitors), and HISTORY.md (finished work moved out of PROJECT.md: Done tasks, resolved Open issues, completed checklists; append-only, don't read it unless a task needs the background). The one exception is temporary `notes/<task-id>.md` files from parallel agents (see below), which are deleted once merged into PROJECT.md.
@@ -16,6 +15,7 @@ Project details live in PROJECT.md. Don't read it all: read only your task's row
 - **Make obvious fixes yourself; don't ask.** Bring the user only real choices, with a recommendation.
 - **Add new tasks yourself; don't propose them.** When you find work worth a task, add it to the task board (task agents: under **New tasks** in your notes file) in the board's format, with a priority (P1–P3) and a scope (MVP or Nice). Then tell the user what you added.
 - **Never leave an open question only in chat.** The user may close the session or skim the summary. Anything deferred, undecided, or needing a later check or action goes in **Open issues** in PROJECT.md (task agents: put them under **Follow-ups** in your `notes/<task-id>.md`). Write what it is, why it matters, and what would settle it or when to revisit it.
+- When summarizing work done, be concise. Also make it clear what the user directly NEEDS to do. This doesn't include "reviewing", or "making decisions", but if anything is mandatory to be reviewed or done by the user in order to progress forward. 
 
 ## Working as one of several parallel agents
 
