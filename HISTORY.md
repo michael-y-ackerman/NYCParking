@@ -48,6 +48,7 @@ Finished work moved out of PROJECT.md to keep it short: the Foundation checklist
 | R2 | **School calendar for school-day rules:** `school_calendar.py` says whether school-day rules are in force (DOE calendars for 2025–27; staff-only days count, summer is off). The rule checks in `rules.py` use it. | P2 | MVP | **Done** (no contract change) | R1 ✓ | `pipeline/nycparking/`, tests |
 | W6 | **Risk legend:** a map key in the bottom-left explaining the colors (from `RISK_COLOR_STOPS`), and thinner lines for less confidence. | P2 | MVP | **Done** (`web/src/ui/legend/`) | W1 ✓ | `web/src/ui/legend/`, one line in `main.ts` |
 | W22 | **Keep the picked spot visible above the phone sheet:** when the panel hides the picked spot, the map eases so it shows (`web/src/ui/panel/reveal.ts`; `panBy`, not MapLibre padding). | P2 | MVP | **Done** (Playwright checks at six phone sizes) | W14 ✓ | `web/src/ui/panel/` |
+| C6 | **Download workflow: years typed by hand are checked against the city's catalog**, so a new fiscal year isn't rejected. Scheduled runs skip the check, so a year with no dataset fails only its own job. | P3 | MVP | **Done** (checked locally against a stand-in catalog; not run on GitHub Actions) | C5 ✓ | `.github/workflows/download-tickets.yml` |
 
 ## Resolved open issues
 
