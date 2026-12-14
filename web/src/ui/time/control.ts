@@ -18,6 +18,7 @@ import {
   type TimeMode,
   type TimeSelection,
 } from "./selection";
+import { START_REQUEST_EVENT, type RequestedStart } from "./request";
 import "./time.css";
 
 export type TimeListener = (selection: TimeSelection) => void;
@@ -141,13 +142,20 @@ export class TimeControl implements IControl {
   onAdd(): HTMLElement {
     // "Now" moves with the clock; recheck regularly so the map follows the hour.
     this.timer = setInterval(() => this.update(), TICK_MS);
+    document.addEventListener(START_REQUEST_EVENT, this.onStartRequest);
     return this.root;
   }
 
   onRemove(): void {
     clearInterval(this.timer);
+    document.removeEventListener(START_REQUEST_EVENT, this.onStartRequest);
     this.root.remove();
   }
+
+  private readonly onStartRequest = (event: Event): void => {
+    const { detail } = event as CustomEvent<RequestedStart>;
+    this.setSelection({ start: detail });
+  };
 
   private setMode(mode: TimeMode): void {
     this.state.mode = mode;

@@ -113,3 +113,75 @@ export function stayRisk(
   }
   return 1 - safe;
 }
+
+/** A run of consecutive arrival hours that all give about the lowest chance. */
+export interface StartWindow {
+  /** Hour-of-week of the first and last arrival hour in the run (both included). */
+  first: number;
+  last: number;
+  /** The chance for a stay starting at `first`. */
+  risk: number;
+}
+
+/** Arrival times within this much of the lowest chance count as just as good. */
+export const BEST_TOLERANCE = 0.01;
+
+/**
+ * The best times to arrive among `count` arrival hours from `from`, for a stay of `hours`.
+ * Returns the soonest run of arrival hours within BEST_TOLERANCE of the lowest chance, and
+ * whether every hour searched is that good (`flat`: the time hardly matters).
+ */
+export function bestStart(
+  props: BlockFaceProps,
+  from: number,
+  count: number,
+  hours: number,
+): { window: StartWindow; flat: boolean } {
+  const risks = Array.from({ length: Math.max(1, count) }, (_, i) =>
+    stayRisk(props, wrapHour(from + i), hours),
+  );
+  const limit = Math.min(...risks) + BEST_TOLERANCE;
+  const first = risks.findIndex((r) => r <= limit);
+  let last = first;
+  while (last + 1 < risks.length && risks[last + 1] <= limit) last++;
+  return {
+    window: {
+      first: wrapHour(from + first),
+      last: wrapHour(from + last),
+      risk: risks[first],
+    },
+    flat: risks.every((r) => r <= limit),
+  };
+}
+
+/** An hourly chance at or above this is worth moving the car for (the panel's "Some risk"). */
+export const RISE_MIN = 0.1;
+/** From an already risky hour, only a chance this high and twice as big counts as a climb. */
+export const RISE_HIGH = 0.2;
+
+/**
+ * The first hour of a stay where ticketing climbs: from quiet to RISE_MIN or more, or to
+ * at least RISE_HIGH and twice anything earlier in the stay. Null if it never does. The
+ * arrival hour itself is never a climb (the stay's overall chance already shows it).
+ *
+ * @param startHour hour-of-week index of the arrival hour
+ * @param hours length of the stay
+ * @param offset how far into the arrival hour the stay begins (0 to 1), for "now"
+ * @returns hours after `startHour` (1 = the next hour), or null
+ */
+export function riskRise(
+  props: Pick<BlockFaceProps, "h">,
+  startHour: number,
+  hours: number,
+  offset = 0,
+): number | null {
+  const end = offset + Math.min(Math.max(hours, 0), HOURS_PER_WEEK);
+  let before = hourlyRisk(props, startHour);
+  for (let i = 1; i < end; i++) {
+    const p = hourlyRisk(props, startHour + i);
+    const fromQuiet = before < RISE_MIN && p >= RISE_MIN;
+    if (fromQuiet || (p >= RISE_HIGH && p >= 2 * before)) return i;
+    before = Math.max(before, p);
+  }
+  return null;
+}

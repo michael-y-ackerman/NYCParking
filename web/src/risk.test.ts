@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  bestStart,
   type BlockFaceProps,
   hourlyRisk,
   hourOfWeek,
   packHourly,
   RISK_LEVEL_CHARS,
+  riskRise,
   stayRisk,
   wrapHour,
 } from "./risk";
@@ -108,5 +110,60 @@ describe("stayRisk", () => {
   it("wraps from Sunday night into Monday", () => {
     const p = props((h) => (h === 0 ? 1 : 0));
     expect(stayRisk(p, 167, 2)).toBeCloseTo(1);
+  });
+});
+
+/** A block-face with the given chance in the listed hours of the week, and 0 elsewhere. */
+const withHours = (hours: Record<number, number>) => ({
+  id: "test",
+  street: "Test St",
+  from_street: null,
+  to_street: null,
+  side: "N" as const,
+  conf: 1 as const,
+  h: packHourly(Array.from({ length: 168 }, (_, i) => hours[i] ?? 0)),
+});
+
+describe("bestStart", () => {
+  it("finds the soonest run of arrival hours that avoid the busy hour", () => {
+    const props = withHours({ 10: 0.5, 13: 0.5 });
+    const best = bestStart(props, 10, 24, 1);
+    expect(best.window).toEqual({ first: 11, last: 12, risk: 0 });
+    expect(best.flat).toBe(false);
+  });
+
+  it("keeps a long stay clear of the busy hour, wrapping past Sunday", () => {
+    const best = bestStart(withHours({ 1: 0.5 }), 167, 24, 3);
+    // Arriving Sunday 11 PM to Monday 1 AM would cover Monday 1 AM.
+    expect(best.window.first).toBe(2);
+  });
+
+  it("says when every time is as good as any other", () => {
+    expect(bestStart(withHours({}), 40, 24, 2)).toEqual({
+      window: { first: 40, last: 63, risk: 0 },
+      flat: true,
+    });
+  });
+});
+
+describe("riskRise", () => {
+  it("finds the hour ticketing climbs from quiet", () => {
+    expect(riskRise(withHours({ 32: 0.4 }), 30, 4)).toBe(2);
+  });
+
+  it("ignores the arrival hour and hours after the stay", () => {
+    expect(riskRise(withHours({ 30: 0.4 }), 30, 4)).toBeNull();
+    expect(riskRise(withHours({ 32: 0.4 }), 30, 2)).toBeNull();
+  });
+
+  it("counts the minutes already into the arrival hour", () => {
+    const props = withHours({ 31: 0.4 });
+    expect(riskRise(props, 30, 0.5)).toBeNull();
+    expect(riskRise(props, 30, 0.5, 0.75)).toBe(1);
+  });
+
+  it("needs a big jump when the stay is already risky", () => {
+    expect(riskRise(withHours({ 30: 0.2, 31: 0.3 }), 30, 3)).toBeNull();
+    expect(riskRise(withHours({ 30: 0.2, 31: 0.6 }), 30, 3)).toBe(1);
   });
 });

@@ -39,6 +39,7 @@ import { closestPoint, metersPerPixel } from "./nearest";
 import { noDataKind, noDataMessage } from "./nodata";
 import { panToReveal } from "./reveal";
 import { nearestPreferringStreet } from "./street";
+import { bestTimesSection, moveByLine, weekSection } from "./week";
 import "./panel.css";
 
 /** How far from a tap (in screen pixels) a block-face still counts as tapped. */
@@ -442,21 +443,44 @@ export class SpotPanel {
     const cost = stats ? costLine(stats, risk) : null;
     const history = stats ? historySection(stats) : null;
 
+    // Planning ahead (W30): when to move, the best times, and the whole week.
+    const clock = new Date();
+    const nowHour = hourOfWeek(clock);
+    const moveBy = moveByLine(
+      props,
+      startHour,
+      durationHours,
+      stayStart === "now" ? clock.getMinutes() : null,
+    );
+
     const actions = el("div", "spot-actions");
     actions.append(...(this.actions?.(spot) ?? []));
     actions.hidden = actions.childElementCount === 0;
+
+    // Redrawing replaces the buttons, so remember which planning button had focus.
+    const focused = this.body.contains(document.activeElement)
+      ? (document.activeElement as HTMLElement).dataset.pick
+      : undefined;
 
     this.body.replaceChildren(
       heading,
       sub,
       answer,
+      ...(moveBy ? [moveBy] : []),
       ...(cost ? [cost] : []),
       actions,
       confidence,
       chart,
+      bestTimesSection(props, nowHour, durationHours),
+      weekSection(props, nowHour, startHour, durationHours),
       ...(history ? [history] : []),
       note,
     );
+    if (focused) {
+      this.body
+        .querySelector<HTMLElement>(`[data-pick="${focused}"]`)
+        ?.focus({ preventScroll: true });
+    }
   }
 
   /** If the block-stats tiles are still loading, render again once the map is idle. */
