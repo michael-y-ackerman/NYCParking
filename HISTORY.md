@@ -53,6 +53,9 @@ Finished work moved out of PROJECT.md to keep it short: the Foundation checklist
 | W25 | **What's on the curb:** `curb.py` writes contract 8 (rules, hydrants, bus stops per curb) to `curb.pmtiles` (80 KB for the UWS); map badges from zoom 16.5; panel section "On this curb" with each rule's hours, fine and expected cost. | P2 | MVP | **Done** (1,232 hydrants, 236 bus stops, 326 meters on UWS curbs) | R1 ✓ | `pipeline/nycparking/curb.py`, `schema.py`, `web/src/curb.ts`, `web/src/layers/`, `web/src/ui/panel/` |
 | W30 | **Plan your parking:** "Move your car by", best times for 24 hours and the week, and a 7-day × 24-hour grid of this block's risk; tapping sets the time bar. | P2 | MVP | **Done** (`ui/panel/week.ts`; no contract change) | W28 ✓ | `web/src/ui/panel/`, `web/src/ui/time/`, `web/src/risk.ts` (helpers) |
 | W33 | **Spot card vs. time bar in narrow landscape:** from 640 to 730 px wide the side card narrows so it stops short of the time bar; the first-use notice wraps clear of it. CSS only. | P3 | MVP | **Done** (new smoke tests at 640, 667, 700 and 844 px) | W22 ✓ | `web/src/ui/panel/panel.css`, `web/e2e/smoke.spec.ts` |
+| W13 | **Trust text review:** About and notice wording checked, the not-legal-advice line added, and every credit link opened. | P2 | MVP | **Done** (2026-12-14; `web/src/ui/about/content.ts`) | W5 ✓ | `web/src/ui/about/content.ts` |
+| X1 | **Deploy to Cloudflare Pages and R2.** | P1 | MVP | **Replaced by H1** (2026-12-14) | – | – |
+| X2 | **Data in the cloud.** | P3 | Nice | **Replaced by H2** (2026-12-14) | – | – |
 | C6 | **Download workflow: years typed by hand are checked against the city's catalog**, so a new fiscal year isn't rejected. Scheduled runs skip the check, so a year with no dataset fails only its own job. | P3 | MVP | **Done** (checked locally against a stand-in catalog; not run on GitHub Actions) | C5 ✓ | `.github/workflows/download-tickets.yml` |
 
 ## Resolved open issues
