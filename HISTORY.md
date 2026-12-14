@@ -57,6 +57,7 @@ Finished work moved out of PROJECT.md to keep it short: the Foundation checklist
 | X1 | **Deploy to Cloudflare Pages and R2.** | P1 | MVP | **Replaced by H1** (2026-12-14) | – | – |
 | X2 | **Data in the cloud.** | P3 | Nice | **Replaced by H2** (2026-12-14) | – | – |
 | C6 | **Download workflow: years typed by hand are checked against the city's catalog**, so a new fiscal year isn't rejected. Scheduled runs skip the check, so a year with no dataset fails only its own job. | P3 | MVP | **Done** (checked locally against a stand-in catalog; not run on GitHub Actions) | C5 ✓ | `.github/workflows/download-tickets.yml` |
+| W35 | **Divided streets' curbs at the real edges:** take the outer curb distance for Broadway and Riverside Dr from LION's roadbed records, and fix the remaining curb crossings. | P2 | MVP | **Done** (116 curbs moved; crossing curb pairs 3 → 0; IDs unchanged; unmatched DOT signs 377 → 372, curbs with sign rules 1,036 → 1,034) | W23 ✓ | `pipeline/nycparking/blockfaces.py`, tests |
 
 ## Resolved open issues
 
@@ -75,3 +76,4 @@ Finished work moved out of PROJECT.md to keep it short: the Foundation checklist
 - [x] **No tow-away source for W25** (R1): sign text almost never says it. *To settle:* check DOF/DOT rules (e.g. whether "No Standing Anytime" zones tow) before W25. **Resolved by W25, 2026-12-14 (city-wide tow-away).**
 - [x] **Owner decisions waiting (handoff, 2026-12-13).** (a) W20 "Rules suspended today": yes or no; I recommend yes. (b) W13 trust text: decide the copy after the review. (c) W21 long-stay colors: pick a look from the screenshots. (d) X1 Cloudflare deploy: needs the account. *To settle:* answer each in a main session; the agent then starts. **Resolved 2026-12-14:** W20 yes (known days only), W21 decided, W13 wording and links done, Cloudflare token saved.
 - [x] **Your Gmail address goes public with the repo.** Resolved 2026-12-14: the repo is public, and this repo now commits with GitHub's no-reply address. Older commits still show the Gmail address; rewriting history was not done.
+- [x] **Rerun `python -m nycparking.curb` after block-faces are rebuilt** (W23 moved the curb lines). **Done with W35, 2026-12-14:** all local data and map tiles rebuilt.
