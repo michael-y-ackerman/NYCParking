@@ -19,8 +19,9 @@ How a block-face is built:
   intersection (the park side of Central Park West is one "block-face" from 59th to
   110th), so they aren't used.
 - The line is shifted from the street's center line toward the curb by half the street
-  width and trimmed a little at each end, so the two sides and neighboring blocks don't
-  overlap on the map.
+  width, so the two sides don't overlap on the map, and trimmed at each end by half the
+  cross street's width plus a small gap (more where the two meet at a slant), so it stops
+  short of the cross street's curbs.
 
 LION street codes are the borough digit plus the 5-digit DOF street code that parking
 tickets carry (LION '113610' = ticket street_code1 13610, Broadway in Manhattan).
@@ -74,6 +75,10 @@ FOOT_PATH_NAME = re.compile(r"\b(PATH|BIKE|PEDESTRIAN|FOOTBRIDGE|OVERPASS|OVPS)\
 
 DEFAULT_STREET_WIDTH_FT = 30.0
 MIN_OFFSET_FT, MAX_OFFSET_FT = 8.0, 35.0
+CORNER_GAP_FT = 6.0
+MAX_TRIM_SHARE = 0.3  # of the block's length, per end, so short blocks keep a line
+MIN_CROSSING_SINE = 0.5  # sharper meetings than 30 degrees are trimmed as if 30
+CONTINUATION_SINE = 0.35  # under 20 degrees a street carries on from this one, not across it
 ARC_STEP_DEGREES = 5.0
 
 
@@ -223,6 +228,39 @@ def offset_polyline(pts: list[Point], dist: float) -> list[Point]:
                 nx, ny = mx / m / cos_half, my / m / cos_half  # miter join
         out.append((x + nx * dist, y + ny * dist))
     return out
+
+
+def half_width(width_ft: float | None) -> float:
+    """Distance from a street's center line to its curb line, in feet."""
+    return min(max((width_ft or DEFAULT_STREET_WIDTH_FT) / 2, MIN_OFFSET_FT), MAX_OFFSET_FT)
+
+
+def _direction(a: Point, b: Point) -> Point:
+    """Unit vector from a toward b."""
+    length = math.dist(a, b) or 1.0
+    return ((b[0] - a[0]) / length, (b[1] - a[1]) / length)
+
+
+# TODO(follow-up): rules.py places signs along these trimmed lines, so a few signs near
+# corners that are far from their curb no longer match (14 on the UWS).
+def clearance_trim(
+    inward: Point, curb_side: Point, offset: float, cross: Point, half: float
+) -> float | None:
+    """How far from a corner a curb must start to stay `half` + the gap from a cross street.
+
+    inward: unit vector from the corner into the block. curb_side: unit vector from the
+    center line toward the curb. offset: distance between the two. cross: unit vector
+    along the cross street. At a right angle this is just half + CORNER_GAP_FT. None if
+    the other street carries on from this one (e.g. W 86th St into the 86th St
+    Transverse): it has no curb to stay clear of.
+    """
+    along = cross[0] * inward[1] - cross[1] * inward[0]  # sine of the meeting angle
+    if abs(along) < CONTINUATION_SINE:
+        return None
+    sideways = cross[0] * curb_side[1] - cross[1] * curb_side[0]
+    head_start = offset * sideways * math.copysign(1.0, along)
+    need = half + CORNER_GAP_FT - head_start
+    return max(need / max(abs(along), MIN_CROSSING_SINE), 0.0)
 
 
 def trim_polyline(pts: list[Point], start: float, end: float) -> list[Point]:
@@ -379,12 +417,17 @@ def build_blockfaces(segments: list[Segment]) -> list[Blockface]:
     segments = sorted(segments, key=lambda s: s.segment_id)
     node_codes: dict[str, set[str]] = defaultdict(set)
     degree: dict[tuple[str, str], int] = defaultdict(int)
+    # node -> the streets leaving it: (street code, direction, half width)
+    arms: dict[str, list[tuple[str, Point, float]]] = defaultdict(list)
     names: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
     for s in segments:
         names[s.street_code][s.street] += 1
         for n in (s.node_from, s.node_to):
             node_codes[n].add(s.street_code)
             degree[(s.street_code, n)] += 1
+        half = half_width(s.width_ft)
+        arms[s.node_from].append((s.street_code, _direction(*s.points[:2]), half))
+        arms[s.node_to].append((s.street_code, _direction(*s.points[:-3:-1]), half))
 
     def street_name(code: str) -> str:
         counts = names[code]
@@ -435,6 +478,16 @@ def build_blockfaces(segments: list[Segment]) -> list[Blockface]:
         label = " & ".join(street_name(c) for c in others[:2]) or None
         return label, [int(c[1:]) for c in others if c[1:].isdigit()]
 
+    def end_trim(code: str, node: str, inward: Point, curb_side: Point, offset: float) -> float:
+        """How far a curb stops short of `node`: clear of every cross street there, or by
+        its own offset where there is none (dead end, fork, or a change of name)."""
+        trims = [
+            clearance_trim(inward, curb_side, offset, direction, half)
+            for c, direction, half in arms[node]
+            if c != code
+        ]
+        return max((t for t in trims if t is not None), default=offset)
+
     result = []
     for chain in chains:
         first = chain[0]
@@ -465,11 +518,19 @@ def build_blockfaces(segments: list[Segment]) -> list[Blockface]:
                 centerline=pts,
             )
         )
+        # TODO(follow-up): LION gives divided streets' center lines (Broadway) no width, so
+        # their curbs are drawn 15 ft from the middle; take it from the roadbeds.
         widths = [e.seg.width_ft for e in chain if e.seg.width_ft]
-        width = max(widths) if widths else DEFAULT_STREET_WIDTH_FT
-        offset = min(max(width / 2, MIN_OFFSET_FT), MAX_OFFSET_FT)
-        trim = min(offset, result[-1].length_ft * 0.2)
-        result[-1].curb = trim_polyline(offset_polyline(pts, offset), trim, trim)
+        width = max(widths) if widths else None
+        offset = half_width(width)
+        longest = result[-1].length_ft * MAX_TRIM_SHARE
+        # Directions from each corner into the block; the curb is right of travel.
+        head, tail = _direction(*pts[:2]), _direction(*pts[:-3:-1])
+        start = end_trim(code, first.start, head, (head[1], -head[0]), offset)
+        end = end_trim(code, chain[-1].end, tail, (-tail[1], tail[0]), offset)
+        result[-1].curb = trim_polyline(
+            offset_polyline(pts, offset), min(start, longest), min(end, longest)
+        )
     return result
 
 
