@@ -1,3 +1,4 @@
+import json
 from datetime import date
 
 from nycparking import holidays
@@ -53,3 +54,15 @@ def test_days_between():
         date(2025, 12, 8),
         date(2025, 12, 25),
     ]
+
+
+def test_web_file():
+    days = json.loads(holidays.web_json())
+    assert days["2026-12-25"] == {"name": "Christmas Day", "meters": True}
+    assert days["2026-12-08"]["meters"] is False
+    assert min(days) >= "2026-01-01" and list(days) == sorted(days)
+
+
+def test_committed_web_file_is_current():
+    # Rerun `python -m nycparking.holidays` after editing the list.
+    assert holidays.WEB_FILE.read_text(encoding="utf-8") == holidays.web_json()

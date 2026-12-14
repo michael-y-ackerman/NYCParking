@@ -7,6 +7,13 @@ import type {
   Map as MapLibreMap,
   PointLike,
 } from "maplibre-gl";
+import {
+  getHolidays,
+  loadHolidays,
+  suspensionsDuring,
+  suspensionText,
+  type Suspension,
+} from "../../holidays";
 import { riskCoverage } from "../../layers/coverage";
 import { addCurbLayer } from "../../layers/curbLayer";
 import { RISK_LAYER_ID } from "../../layers/riskLayer";
@@ -122,6 +129,7 @@ export class SpotPanel {
     if (statsUrl) addBlockStats(map, statsUrl);
     // What's on each curb (W25): map badges and the panel's "On this curb".
     addCurbLayer(map);
+    void loadHolidays().then(() => this.refresh());
 
     this.root = document.createElement("section");
     this.root.className = "spot-panel";
@@ -452,11 +460,19 @@ export class SpotPanel {
     // Planning ahead (W30): when to move, the best times, and the whole week.
     const clock = new Date();
     const nowHour = hourOfWeek(clock);
+    const holidays = suspensionsDuring(
+      getHolidays(),
+      clock,
+      startHour,
+      durationHours,
+    );
     const moveBy = moveByLine(
+      clock,
       props,
       startHour,
       durationHours,
       stayStart === "now" ? clock.getMinutes() : null,
+      getHolidays(),
     );
 
     const actions = el("div", "spot-actions");
@@ -472,12 +488,19 @@ export class SpotPanel {
       heading,
       sub,
       answer,
+      ...(holidays.length ? [holidayNotice(holidays, clock)] : []),
       ...(moveBy ? [moveBy] : []),
       ...(cost ? [cost] : []),
       actions,
       confidence,
       chart,
-      bestTimesSection(props, nowHour, durationHours),
+      bestTimesSection(
+        props,
+        nowHour,
+        durationHours,
+        // The seven days the best times and the week grid cover.
+        suspensionsDuring(getHolidays(), clock, nowHour - (nowHour % 24), 168),
+      ),
       weekSection(props, nowHour, startHour, durationHours),
       ...(curb ? [curbSection(curb, risk)] : []),
       ...(history ? [history] : []),
@@ -503,6 +526,21 @@ export class SpotPanel {
       this.reveal([this.selected]);
     });
   }
+}
+
+/** Which days of the stay have rules suspended (W20). The chance isn't adjusted. */
+function holidayNotice(holidays: Suspension[], now: Date): HTMLElement {
+  const notice = el("div", "spot-holiday");
+  for (const holiday of holidays) {
+    notice.append(el("strong", "", suspensionText(holiday, now)));
+  }
+  const rest = holidays.some((h) => h.meters)
+    ? "Rules that apply every day, like hydrants and No Standing Anytime, still count."
+    : "Other rules are still enforced.";
+  notice.append(
+    el("p", "", `${rest} The chance shown is for an ordinary day.`),
+  );
+  return notice;
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(

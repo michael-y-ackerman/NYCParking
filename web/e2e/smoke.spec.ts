@@ -75,6 +75,16 @@ test("searching an address drops a pin and opens the spot panel", async ({
   await expect(panel(page).locator(".spot-percent")).toHaveText(/^[<>]?\d+%$/);
 });
 
+// The fixed "now" (Tue 2026-12-08) is Immaculate Conception: street cleaning is off.
+test("says when street cleaning is suspended", async ({ page }) => {
+  const text = "Street cleaning suspended today (Immaculate Conception).";
+  await expect(page.locator(".time-holiday")).toHaveText(text);
+  const search = page.getByRole("combobox", { name: /search/i });
+  await search.fill("200 W 79th St");
+  await page.getByRole("option", { name: W79_RESULT.label }).click();
+  await expect(panel(page).locator(".spot-holiday strong")).toHaveText(text);
+});
+
 /** Taps the test block-face on the starting view, retrying while the lines are drawn. */
 async function tapBlockFace(page: Page): Promise<void> {
   const { x, y } = startViewPixel(page, W79_AMS_COL.lng, W79_AMS_COL.lat);

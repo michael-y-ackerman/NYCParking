@@ -25,9 +25,13 @@ Not listed: emergency suspensions (snow, storms), which DOT announces day by day
 
 To add a fiscal year (July-June), copy both calendar years from DOT's PDFs
 (nyc.gov/dot/asprules). `covered()` says which days this list knows about.
+Then run `python -m nycparking.holidays` to update the web app's copy.
 """
 
+import json
 from datetime import date, timedelta
+
+from nycparking import config, schema
 
 # (date, name, major legal holiday)
 _LIST: list[tuple[str, str, bool]] = [
@@ -755,3 +759,27 @@ def days_between(first: date, last: date) -> list[date]:
     """Holidays from first to last, inclusive."""
     n = (last - first).days
     return [d for d in (first + timedelta(days=i) for i in range(n + 1)) if d in HOLIDAYS]
+
+
+# The web app only looks at today and later, so it doesn't need the older years.
+WEB_FROM = date(2026, 1, 1)
+WEB_FILE = config.REPO_ROOT / "web" / "public" / schema.HOLIDAYS_FILE
+
+
+def web_json() -> str:
+    """The web app's holiday file (contract 9)."""
+    days = {
+        day.isoformat(): {"name": name, "meters": major}
+        for day, (name, major) in sorted(HOLIDAYS.items())
+        if day >= WEB_FROM
+    }
+    return json.dumps(days, indent=2) + "\n"
+
+
+def main() -> None:
+    WEB_FILE.write_bytes(web_json().encode("utf-8"))
+    print(f"wrote {WEB_FILE}")
+
+
+if __name__ == "__main__":
+    main()
