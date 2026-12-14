@@ -14,25 +14,57 @@ A = "2026-08-18T23:07:37.446Z"
 B = "2026-09-17T19:30:50.612Z"
 
 
+def _catalog(datasets):
+    """A catalog API response listing (name, id) pairs."""
+    resp = requests.Response()
+    resp.status_code = 200
+    results = [{"resource": {"name": name, "id": i}} for name, i in datasets]
+    resp._content = json.dumps({"results": results}).encode()
+    return resp
+
+
+def _name(fy):
+    return f"Parking Violations Issued - Fiscal Year {fy}"
+
+
+@pytest.fixture(autouse=True)
+def datasets(monkeypatch):
+    """Each test starts with its own copy of the known list and an unasked catalog."""
+    monkeypatch.setattr(config, "TICKET_DATASETS", dict(config.TICKET_DATASETS))
+    fetch.catalog_datasets.cache_clear()
+    yield
+    fetch.catalog_datasets.cache_clear()
+
+
 class FakeCity:
-    """Stands in for the Socrata API: CSV pages ordered by row, and the batch counts query.
-    Understands only the queries fetch.py sends."""
+    """Stands in for the Socrata API: the catalog, CSV pages ordered by row, and the count
+    queries. Understands only the queries fetch.py sends."""
 
     def __init__(self, rows):
         self.rows = rows  # dicts with summons_number, issue_date, plate_id, :created_at
         self.fail_after = None  # raise a dropped connection after this many page requests
         self.page_requests = 0
+        self.datasets = {2026: "old-year", 2027: "current"}  # what the catalog lists
+        self.data_urls = []
 
     def _match(self, where):
         rows = self.rows
+        if where and (m := re.search(r"issue_date between '([^']+)' and '([^']+)'", where)):
+            rows = [r for r in rows if m.group(1) <= r["issue_date"] <= m.group(2)]
         if where and (m := re.search(r":created_at > '([^']+)'", where)):
             rows = [r for r in rows if r[":created_at"] > m.group(1)]
         return rows
 
     def get(self, url, params, attempts=8):
+        if url.endswith("/api/catalog/v1"):
+            return _catalog([(_name(fy), i) for fy, i in self.datasets.items()])
+        self.data_urls.append(url)
         rows = self._match(params.get("$where"))
         resp = requests.Response()
         resp.status_code = 200
+        if params.get("$select") == "count(*) as n":
+            resp._content = json.dumps([{"n": str(len(rows))}]).encode()
+            return resp
         if url.endswith(".json"):
             counts = {}
             for r in rows:
@@ -161,12 +193,75 @@ def test_plan_update(local, remote, expected):
     assert fetch.plan_update(local, remote) == expected
 
 
-def test_open_years():
+def test_a_year_that_moved_is_read_from_its_new_dataset(city, tmp_path):
+    fetch.fetch_year(2027, None)
+    # Next summer: FY2027 moves to a new ID and FY2028 takes over the old one.
+    city.datasets = {2027: "moved", 2028: "current"}
+    fetch.catalog_datasets.cache_clear()
+    city.data_urls = []
+    city.rows = _rows("1", 12, B)
+
+    assert fetch.fetch_year(2027, None, update=True) == 12
+    assert all("/resource/moved." in url for url in city.data_urls)
+
+
+def test_another_years_tickets_never_overwrite_a_stored_year(city, tmp_path):
+    fetch.fetch_year(2027, None)
+    before = (tmp_path / "fy=2027" / "tickets.parquet").read_bytes()
+    city.rows = _rows("9", 12, B, issue_date="2027-08-01T00:00:00.000")  # FY2028's
+
+    with pytest.raises(SystemExit, match="another year"):
+        fetch.fetch_year(2027, None, update=True)
+    assert (tmp_path / "fy=2027" / "tickets.parquet").read_bytes() == before
+
+
+def test_a_year_missing_from_the_catalog_is_not_downloaded(city, tmp_path):
+    del city.datasets[2027]  # still in the known list, which must not be used
+    with pytest.raises(SystemExit, match="no dataset named"):
+        fetch.fetch_year(2027, None)
+    assert city.data_urls == []
+
+
+def test_catalog_takes_only_exact_and_unambiguous_names(monkeypatch):
+    listed = [
+        (_name(2027), "a"),
+        (_name(2028), "b"),
+        (_name(2028), "c"),
+        ("Copy of " + _name(2029), "d"),
+        ("Open Parking and Camera Violations", "e"),
+    ]
+    monkeypatch.setattr(fetch, "_get", lambda *a, **k: _catalog(listed))
+    assert fetch.catalog_datasets() == {2027: "a"}
+
+
+def test_open_years(monkeypatch):
     assert fetch.fiscal_year(dt.date(2026, 6, 30)) == 2026
     assert fetch.fiscal_year(dt.date(2026, 7, 1)) == 2027
+    listed = [(_name(2026), "a"), (_name(2027), "b")]
+    monkeypatch.setattr(fetch, "_get", lambda *a, **k: _catalog(listed))
     # Dec 2026: FY2027 is current, FY2026 ended in June and may still be reloaded.
     assert fetch.open_years(dt.date(2026, 12, 13)) == [2026, 2027]
     assert fetch.open_years(dt.date(2027, 1, 15)) == [2027]
+    # FY2028 has no dataset: left out at first, listed (so the run fails) after 90 days.
+    assert fetch.open_years(dt.date(2027, 9, 29)) == [2027]
+    assert fetch.open_years(dt.date(2027, 9, 30)) == [2027, 2028]
+
+
+def test_open_years_finds_a_new_year_by_itself(monkeypatch):
+    listed = [(_name(2027), "a"), (_name(2028), "b")]
+    monkeypatch.setattr(fetch, "_get", lambda *a, **k: _catalog(listed))
+    assert fetch.open_years(dt.date(2027, 8, 20)) == [2027, 2028]
+    assert config.TICKET_DATASETS == {2027: "a", 2028: "b"}  # the workflow checks this
+
+
+def test_open_years_without_the_catalog_uses_the_known_list(monkeypatch, capsys):
+    def down(*args, **kwargs):
+        raise requests.ConnectionError("down")
+
+    monkeypatch.setattr(fetch, "_get", down)
+    assert fetch.open_years(dt.date(2026, 12, 13)) == [2026, 2027]
+    out = capsys.readouterr()
+    assert out.out == "" and "catalog" in out.err
 
 
 def test_get_retries_a_dropped_connection(monkeypatch):

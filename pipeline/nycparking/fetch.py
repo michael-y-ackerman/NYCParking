@@ -19,6 +19,11 @@ the newest batch already stored. If a stored batch has disappeared or shrunk, th
 has reloaded the dataset (it reloaded FY2026 whole on 2026-08-18, after the year ended),
 and the year is downloaded again in full.
 
+Which dataset holds a year is looked up by name in the city's catalog on every run,
+because the city reuses dataset IDs (see config.TICKET_DATASETS), so a new fiscal year
+needs no code change. Before a full download, most of the dataset's tickets must be dated
+inside that year, or the download stops.
+
 Each page is converted to Parquet as it arrives, so a citywide year never sits on disk as
 CSV (~6 GB). If a download stops, rerunning the same command resumes from the pages
 already saved.
@@ -26,8 +31,10 @@ already saved.
 
 import argparse
 import datetime as dt
+import functools
 import json
 import os
+import re
 import shutil
 import sys
 import time
@@ -47,21 +54,95 @@ CREATED = "socrata_created_at"
 # finished: downloaded once, never again.
 SETTLE_DAYS = 180
 
+# A new year's dataset appears some weeks after July 1 (FY2027: 7 weeks). If there's still
+# none after this many days, `--open-years` lists the year anyway, so the weekly run fails.
+NEW_YEAR_GRACE_DAYS = 90
+
+DATASET_NAME = re.compile(r"Parking Violations Issued - Fiscal Year (\d{4})")
+
+
+class CatalogError(Exception):
+    """The city's catalog answered, but without any ticket datasets."""
+
+
+def _warn(message: str) -> None:
+    # stderr: the weekly run reads the list of years from stdout.
+    print(f"warning: {message}", file=sys.stderr, flush=True)
+
 
 def fiscal_year(day: dt.date) -> int:
     """The fiscal year a day falls in. FY N runs July 1 (N-1) to June 30 (N)."""
     return day.year + 1 if day.month >= 7 else day.year
 
 
+@functools.cache
+def catalog_datasets() -> dict[int, str]:
+    """Fiscal year -> dataset ID, from the NYC Open Data catalog (asked once per run)."""
+    params = {
+        "domains": config.SOCRATA_DOMAIN,
+        "search_context": config.SOCRATA_DOMAIN,
+        "q": "Parking Violations Issued Fiscal Year",
+        "only": "datasets",
+        "provenance": "official",  # not a copy some user published under the same name
+        "limit": "200",
+    }
+    url = f"https://{config.SOCRATA_DOMAIN}/api/catalog/v1"
+    ids: dict[int, list[str]] = {}
+    for result in _get(url, params, attempts=5).json()["results"]:
+        resource = result["resource"]
+        if match := DATASET_NAME.fullmatch(resource["name"]):
+            ids.setdefault(int(match[1]), []).append(resource["id"])
+    for fy, found in ids.items():
+        if len(found) > 1:
+            _warn(f"FY{fy}: several datasets have this name ({', '.join(found)}), using none")
+    datasets = {fy: found[0] for fy, found in sorted(ids.items()) if len(found) == 1}
+    if not datasets:
+        raise CatalogError("no ticket datasets in the NYC Open Data catalog")
+    return datasets
+
+
+def refresh_datasets() -> None:
+    """Replace config.TICKET_DATASETS with what the catalog lists now."""
+    found = catalog_datasets()
+    config.TICKET_DATASETS.clear()
+    config.TICKET_DATASETS.update(found)
+
+
+def dataset_id(fy: int) -> str:
+    """The dataset that holds a fiscal year today. Exits if there is none."""
+    refresh_datasets()
+    if fy not in config.TICKET_DATASETS:
+        sys.exit(
+            f"FY{fy}: no dataset named 'Parking Violations Issued - Fiscal Year {fy}' in the "
+            f"NYC Open Data catalog. Listed: {sorted(config.TICKET_DATASETS)}"
+        )
+    return config.TICKET_DATASETS[fy]
+
+
 def open_years(today: dt.date) -> list[int]:
-    """Known fiscal years whose dataset may still change: started, and not yet settled."""
-    # TODO(follow-up): a new year's dataset (FY2028 from July 2027) isn't listed until its
-    # ID is added to config.TICKET_DATASETS. Find it through the catalog API instead.
-    return [
-        fy
-        for fy in sorted(config.TICKET_DATASETS)
-        if dt.date(fy - 1, 7, 1) <= today <= dt.date(fy, 6, 30) + dt.timedelta(SETTLE_DAYS)
-    ]
+    """Fiscal years whose data may still change: started, and not yet settled.
+
+    A year without a dataset is left out for NEW_YEAR_GRACE_DAYS, then listed anyway so
+    that downloading it fails and someone finds out."""
+    try:
+        refresh_datasets()
+    except (requests.RequestException, CatalogError) as e:
+        # Still list the years: downloading them asks the catalog again, and fails there.
+        _warn(f"couldn't read the catalog ({e}), using the known list")
+    years = []
+    for fy in range(min(config.TICKET_DATASETS), fiscal_year(today) + 1):
+        if today > dt.date(fy, 6, 30) + dt.timedelta(SETTLE_DAYS):
+            continue
+        if fy not in config.TICKET_DATASETS:
+            if today <= dt.date(fy - 1, 7, 1) + dt.timedelta(NEW_YEAR_GRACE_DAYS):
+                _warn(f"FY{fy} has started but the city hasn't published its dataset yet")
+                continue
+            _warn(
+                f"FY{fy}: still no dataset named 'Parking Violations Issued - Fiscal Year {fy}'. "
+                "Check NYC Open Data for a new name."
+            )
+        years.append(fy)
+    return years
 
 
 def _where(precincts: tuple[int, ...] | None) -> str | None:
@@ -91,13 +172,13 @@ def _get(url: str, params: dict[str, str], attempts: int = 8) -> requests.Respon
         except requests.RequestException as e:
             if attempt == attempts:
                 raise
-            print(f"  network error ({type(e).__name__}), retrying", flush=True)
+            _warn(f"network error ({type(e).__name__}), retrying")
         time.sleep(min(2**attempt, 120))
     raise AssertionError("unreachable")
 
 
 def _url(fy: int, kind: str) -> str:
-    return f"https://{config.SOCRATA_DOMAIN}/resource/{config.TICKET_DATASETS[fy]}.{kind}"
+    return f"https://{config.SOCRATA_DOMAIN}/resource/{dataset_id(fy)}.{kind}"
 
 
 def _parquet(path: Path) -> str:
@@ -115,6 +196,26 @@ def remote_batches(fy: int, where: str | None) -> dict[str, int]:
     if where:
         params["$where"] = where
     return {r[":created_at"]: int(r["n"]) for r in _get(_url(fy, "json"), params).json()}
+
+
+def check_dataset_year(fy: int, where: str | None) -> None:
+    """Exit unless most of the dataset's tickets are dated inside the fiscal year. Guards a
+    stored year against being overwritten with another year's tickets, in case the city
+    renames a dataset and swaps its data at different times. (~2% of dates are outside.)"""
+    in_year = f"issue_date between '{fy - 1}-07-01T00:00:00' and '{fy}-06-30T23:59:59'"
+
+    def count(clause: str | None) -> int:
+        params = {"$select": "count(*) as n"}
+        if clause:
+            params["$where"] = clause
+        return int(_get(_url(fy, "json"), params).json()[0]["n"])
+
+    total, inside = count(where), count(_and(where, in_year))
+    if inside * 2 < total:
+        sys.exit(
+            f"FY{fy}: only {inside:,} of {total:,} tickets in dataset {dataset_id(fy)} are dated "
+            "inside this fiscal year. It seems to hold another year. Nothing was changed."
+        )
 
 
 def local_batches(file: Path) -> dict[str, int] | None:
@@ -147,7 +248,7 @@ def _download_pages(fy: int, where: str | None, pages_dir: Path) -> int:
     """Download every row matching `where` into numbered Parquet pages. Resumes from the
     pages already in pages_dir if they were made by the same query. Returns rows saved."""
     query_file = pages_dir / "query.json"
-    query = {"fy": fy, "where": where, "page_size": PAGE_SIZE}
+    query = {"dataset": dataset_id(fy), "fy": fy, "where": where, "page_size": PAGE_SIZE}
     if not (query_file.exists() and json.loads(query_file.read_text()) == query):
         shutil.rmtree(pages_dir, ignore_errors=True)
         pages_dir.mkdir(parents=True)
@@ -234,6 +335,7 @@ def fetch_year(
             print(f"  FY{fy}: the city reloaded this year (or old file format), downloading all")
 
     if since == "full":
+        check_dataset_year(fy, where)
         n = _download_pages(fy, where, pages_dir)
         if n == 0:
             print(f"  FY{fy}: no rows matched")
@@ -289,10 +391,6 @@ def main(argv: list[str] | None = None) -> None:
         return
     if not args.years:
         parser.error("give at least one fiscal year")
-    unknown = [y for y in args.years if y not in config.TICKET_DATASETS]
-    if unknown:
-        sys.exit(f"Unknown fiscal year(s): {unknown}. Known: {sorted(config.TICKET_DATASETS)}")
-
     precincts = tuple(args.precincts) or None
     for fy in args.years:
         print(f"FY{fy} ({'precincts ' + str(precincts) if precincts else 'citywide'})")

@@ -39,9 +39,13 @@ SOCRATA_APP_TOKEN = os.getenv("SOCRATA_APP_TOKEN") or None
 
 SOCRATA_DOMAIN = "data.cityofnewyork.us"
 
-# "Parking Violations Issued - Fiscal Year N" on NYC Open Data, found through the
-# catalog API on 2026-12-11. A fiscal year runs July 1 (N-1) to June 30 (N).
-# The current year's dataset keeps growing until it ends.
+# "Parking Violations Issued - Fiscal Year N" on NYC Open Data. A fiscal year runs July 1
+# (N-1) to June 30 (N).
+#
+# The city REUSES dataset IDs: pvqr-7yc4 is its "current year" slot (it has been FY2018,
+# 2019, ... 2027), and a finished year moves to a new ID. So never download by these IDs.
+# fetch.py looks each year up by name in the catalog and replaces this list at run time.
+# The values below (seen 2026-12-14) only stand in when the catalog can't be read.
 TICKET_DATASETS: dict[int, str] = {
     2014: "jt7v-77mi",
     2015: "c284-tqph",
