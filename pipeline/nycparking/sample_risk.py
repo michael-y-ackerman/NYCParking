@@ -59,8 +59,7 @@ def build(source: dict, seed: int = 7) -> dict:
             "side": p["side"],
             "conf": rng.choices([0, 1, 2], weights=[1, 3, 4])[0],
         }
-        risk = _hourly_risk(rng, busy, cleaning)
-        props.update({f"h{i}": v for i, v in enumerate(risk)})
+        props["h"] = schema.pack_hourly(_hourly_risk(rng, busy, cleaning))
         features.append({"type": "Feature", "geometry": bf["geometry"], "properties": props})
     return {"type": "FeatureCollection", "features": features}
 
@@ -68,7 +67,7 @@ def build(source: dict, seed: int = 7) -> dict:
 def main() -> None:
     data = build(json.loads(BLOCKFACES_FILE.read_text(encoding="utf-8")))
     OUT_FILE.parent.mkdir(parents=True, exist_ok=True)
-    OUT_FILE.write_text(json.dumps(data, separators=(",", ":")))
+    OUT_FILE.write_bytes(json.dumps(data, separators=(",", ":")).encode("utf-8"))
     print(f"wrote {len(data['features'])} fake-risk block-faces to {OUT_FILE}")
 
 

@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { type BlockFaceProps, hourKey, hourOfWeek, stayRisk } from "./risk";
+import {
+  type BlockFaceProps,
+  hourlyRisk,
+  hourOfWeek,
+  packHourly,
+  RISK_LEVEL_CHARS,
+  stayRisk,
+  wrapHour,
+} from "./risk";
 
 function props(hourly: (h: number) => number): BlockFaceProps {
   const p = {
@@ -9,8 +17,8 @@ function props(hourly: (h: number) => number): BlockFaceProps {
     to_street: "B",
     side: "N",
     conf: 2,
+    h: packHourly(Array.from({ length: 168 }, (_, h) => hourly(h))),
   } as BlockFaceProps;
-  for (let h = 0; h < 168; h++) p[`h${h}`] = hourly(h);
   return p;
 }
 
@@ -23,10 +31,41 @@ describe("hourOfWeek", () => {
   });
 });
 
-describe("hourKey", () => {
+describe("wrapHour", () => {
   it("wraps around the week", () => {
-    expect(hourKey(168)).toBe("h0");
-    expect(hourKey(-1)).toBe("h167");
+    expect(wrapHour(168)).toBe(0);
+    expect(wrapHour(-1)).toBe(167);
+  });
+});
+
+describe("packed hourly values", () => {
+  const values = [0, 0.001, 0.01, 0.05, 0.3, 0.8, 1, ...Array(161).fill(0.25)];
+
+  it("packs like the pipeline (schema.pack_hourly)", () => {
+    // The same values give this string in pipeline/tests/test_tiles.py.
+    expect(packHourly(values).slice(0, 8)).toBe("#&,7Tt~P");
+    expect(RISK_LEVEL_CHARS).toHaveLength(91);
+    expect(RISK_LEVEL_CHARS).not.toContain("\\");
+  });
+
+  it("reads back close to the original values", () => {
+    const p = { h: packHourly(values) };
+    values.forEach((v, i) =>
+      expect(Math.abs(hourlyRisk(p, i) - v)).toBeLessThanOrEqual(
+        Math.max(0.0006, 0.12 * v),
+      ),
+    );
+    expect(hourlyRisk(p, 0)).toBe(0);
+    expect(hourlyRisk(p, 6)).toBe(1);
+    expect(hourlyRisk(p, 7)).toBe(0.25);
+  });
+
+  it("wraps the hour and reads missing or bad characters as 0", () => {
+    const p = { h: packHourly(values) };
+    expect(hourlyRisk(p, 168 + 6)).toBe(1);
+    expect(hourlyRisk({ h: "" }, 5)).toBe(0);
+    expect(hourlyRisk({ h: "  " }, 1)).toBe(0);
+    expect(hourlyRisk({} as { h: string }, 1)).toBe(0);
   });
 });
 
@@ -51,14 +90,14 @@ describe("stayRisk", () => {
     ).toBeCloseTo(0.3);
   });
 
-  it("combines hours: two hours at 50% gives 75%", () => {
+  it("combines hours: two hours at 25% gives 43.75%", () => {
     expect(
       stayRisk(
-        props(() => 0.5),
+        props(() => 0.25),
         10,
         2,
       ),
-    ).toBeCloseTo(0.75);
+    ).toBeCloseTo(0.4375);
   });
 
   it("rises with longer stays", () => {

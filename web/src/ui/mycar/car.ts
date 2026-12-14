@@ -1,7 +1,7 @@
 // The parked car (W29): which curb, when, and that curb's hourly risk, saved in the
 // browser's localStorage. It never leaves the device.
 
-import { HOURS_PER_WEEK, hourKey, type BlockFaceProps } from "../../risk";
+import { HOURS_PER_WEEK, hourlyRisk, type BlockFaceProps } from "../../risk";
 
 export const STORAGE_KEY = "nycparking.car";
 
@@ -41,10 +41,9 @@ export function carFromSpot(
     lng,
     lat,
     parkedAt: parkedAt.getTime(),
-    hourly: Array.from({ length: HOURS_PER_WEEK }, (_, i) => {
-      const p = Number(props[hourKey(i)] ?? 0);
-      return Number.isFinite(p) ? p : 0;
-    }),
+    hourly: Array.from({ length: HOURS_PER_WEEK }, (_, i) =>
+      hourlyRisk(props, i),
+    ),
   };
 }
 

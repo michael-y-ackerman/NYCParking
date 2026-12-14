@@ -7,7 +7,7 @@ Usage (from pipeline/):
 Reads data/processed/tickets/fy=YYYY/tickets.parquet, .../matches/fy=YYYY/matches.parquet
 and .../blockfaces/blockfaces.parquet. Writes data/processed/risk/risk.geojson in the risk
 contract format (schema.RISK_PROPERTIES): one LineString feature per block-face with
-id, street, from_street, to_street, side, conf and h0 ... h167.
+id, street, from_street, to_street, side, conf and h (168 hourly values, packed).
 
 Citywide it handles ~100K block-faces x 168 hours (~17M values) and tens of millions of
 tickets. The tables live in a DuckDB file next to the output (deleted at the end), so
@@ -376,7 +376,7 @@ def estimate(con: duckdb.DuckDBPyConnection) -> None:
 
 
 def write_geojson(con: duckdb.DuckDBPyConnection, out: TextIO) -> int:
-    """Write the risk GeoJSON to `out`: the block-face lines with conf and h0 ... h167.
+    """Write the risk GeoJSON to `out`: the block-face lines with conf and h (packed).
 
     Reads tables bf (with geometry), risk and conf, BATCH block-faces at a time, in
     blockface_id order. Returns the number of features written.
@@ -411,8 +411,8 @@ def write_geojson(con: duckdb.DuckDBPyConnection, out: TextIO) -> int:
                 "to_street": to_street,
                 "side": side,
                 "conf": int(conf),
+                "h": schema.pack_hourly(ps),
             }
-            props.update({f"h{i}": v for i, v in enumerate(ps)})
             feature = {"type": "Feature", "geometry": geom, "properties": props}
             parts.append(json.dumps(feature, separators=(",", ":")))
         out.write(("," if n else "") + ",".join(parts))

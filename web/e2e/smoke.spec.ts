@@ -172,3 +172,17 @@ test("About opens and closes", async ({ page }) => {
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
 });
+
+test("zoomed out, a button offers to zoom back in to the curbs", async ({
+  page,
+}) => {
+  const hint = page.getByRole("button", { name: /zoom in to see the risk/i });
+  await expect(hint).toBeHidden();
+  // The map's keyboard zoom: "-" zooms out one level (14.5 → 13.5, below the curbs).
+  await page.locator(".maplibregl-canvas").focus();
+  await page.keyboard.press("-");
+  await expect(hint).toBeVisible();
+  await hint.click();
+  await expect(hint).toBeHidden();
+  expect(errors).toEqual([]);
+});

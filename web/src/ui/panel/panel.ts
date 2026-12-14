@@ -9,7 +9,12 @@ import type {
 } from "maplibre-gl";
 import { riskCoverage } from "../../layers/coverage";
 import { RISK_LAYER_ID } from "../../layers/riskLayer";
-import { hourOfWeek, stayRisk, type BlockFaceProps } from "../../risk";
+import {
+  hourOfWeek,
+  RISK_MIN_ZOOM,
+  stayRisk,
+  type BlockFaceProps,
+} from "../../risk";
 import { riskChartSvg } from "./chart";
 import {
   confidenceHint,
@@ -294,7 +299,14 @@ export class SpotPanel {
       button.type = "button";
       button.addEventListener("click", () => {
         this.close();
-        this.map.fitBounds(coverage, { padding: 40, essential: true });
+        // The whole area may fit only below the zoom where curbs are drawn (C3): then
+        // show its middle at that zoom instead.
+        const camera = this.map.cameraForBounds(coverage, { padding: 40 });
+        this.map.easeTo({
+          ...camera,
+          zoom: Math.max(camera?.zoom ?? 0, RISK_MIN_ZOOM + 0.5),
+          essential: true,
+        });
       });
       nodes.push(button);
     }

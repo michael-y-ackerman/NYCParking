@@ -26,15 +26,13 @@ SOURCE = {
 def test_sample_risk_matches_contract():
     data = sample_risk.build(SOURCE)
     assert data["features"], "sample should not be empty"
-    fixed = {k for k in schema.RISK_PROPERTIES if k != "h{n}"}
-    hourly = {f"h{n}" for n in range(schema.HOURS_PER_WEEK)}
     for f in data["features"]:
         props = f["properties"]
-        assert set(props) == fixed | hourly
+        assert set(props) == set(schema.RISK_PROPERTIES)
         assert f["geometry"]["type"] == "LineString"
         assert props["conf"] in (0, 1, 2)
         assert props["side"] in ("N", "S", "E", "W")
-        assert all(0 <= props[h] <= 1 for h in hourly)
+        assert len(schema.unpack_hourly(props["h"])) == schema.HOURS_PER_WEEK
 
 
 def test_sample_risk_is_deterministic():

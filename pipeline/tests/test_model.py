@@ -126,8 +126,6 @@ def test_geojson_follows_the_risk_contract(con, monkeypatch):
     out = io.StringIO()
     assert model.write_geojson(con, out) == 4
     data = json.loads(out.getvalue())
-    fixed = {k for k in schema.RISK_PROPERTIES if k != "h{n}"}
-    hourly = {f"h{n}" for n in range(schema.HOURS_PER_WEEK)}
     assert data["type"] == "FeatureCollection"
     assert [f["properties"]["id"] for f in data["features"]] == [
         "busy",
@@ -138,9 +136,9 @@ def test_geojson_follows_the_risk_contract(con, monkeypatch):
     for f in data["features"]:
         props = f["properties"]
         assert list(props)[:6] == ["id", "street", "from_street", "to_street", "side", "conf"]
-        assert set(props) == fixed | hourly
+        assert set(props) == set(schema.RISK_PROPERTIES)
         assert props["conf"] in (0, 1, 2)
-        assert all(0 <= props[h] <= 1 for h in hourly)
+        assert all(0 <= p <= model.P_MAX for p in schema.unpack_hourly(props["h"]))
         assert f["geometry"] == {
             "type": "LineString",
             "coordinates": [[-73.98, 40.78], [-73.979, 40.781]],
