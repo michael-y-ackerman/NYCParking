@@ -160,24 +160,6 @@ jobs:
             --bbox=-74.2591,40.4774,-73.7004,40.9176
           wrangler r2 object put "$TILES_BUCKET/$name" --file "$name" --remote
 
-      # TEMPORARY, one time: copy the locally built UWS files into the bucket.
-      - name: Copy the first map files
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TILES_URL: ${{ steps.bucket.outputs.url }}
-        run: |
-          for name in risk blockstats curb; do
-            if curl -fsSI "$TILES_URL/$name-v1.pmtiles" > /dev/null; then
-              echo "$name-v1.pmtiles is already there"
-              continue
-            fi
-            if ! gh release download map-seed -R "$GITHUB_REPOSITORY" -p "$name.pmtiles"; then
-              echo "::warning::$name-v1.pmtiles isn't in the bucket yet; the site shows no $name data"
-              continue
-            fi
-            wrangler r2 object put "$TILES_BUCKET/$name-v1.pmtiles" --file "$name.pmtiles" --remote
-          done
-
       - name: Check the map files are readable from the site
         env:
           SITE_HOST: ${{ steps.pages.outputs.host }}

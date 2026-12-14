@@ -3,10 +3,11 @@
 // the shell) to /tiles/<name>.pmtiles, which the dev server serves from data/tiles.
 
 /**
- * Public address of the map file bucket (no trailing slash). The deploy workflow prints
- * it. While empty, the files are read from data/tiles instead.
+ * Public address of the map file bucket `nycparking-tiles` (no trailing slash). The deploy
+ * workflow prints it. If empty, the files are read from data/tiles instead.
  */
-const TILES_BASE: string = "";
+const TILES_BASE: string =
+  "https://pub-f205fc966fde400b9322522370a37ae7.r2.dev";
 
 /**
  * The address of one map file. The bucket's names carry a version (`risk-v1`): bump it
