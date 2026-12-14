@@ -1,81 +1,83 @@
 /* Compact bar under the search box (top-left): one row in "Now" mode, two in "Later". */
 .time-ctrl {
   width: min(360px, calc(100vw - 20px));
-  padding: 6px;
+  padding: var(--space-1);
   box-sizing: border-box;
-  background: #fff;
-  border-radius: 8px;
-  box-shadow: 0 1px 4px rgb(0 0 0 / 25%);
-  font-size: 15px;
+  background: var(--surface);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-1);
+  font-size: var(--text-md);
 }
 
 .time-row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-2);
 }
 
 .time-row + .time-row {
-  margin-top: 6px;
+  margin-top: var(--space-1);
 }
 
+/* Now / Later: a segmented control. */
 .time-modes {
   display: flex;
-  border: 1px solid #c9d3e3;
-  border-radius: 6px;
-  overflow: hidden;
+  flex: none;
+  padding: 2px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
 }
 
 .time-mode {
   min-height: 36px;
-  padding: 0 12px;
+  padding: 0 var(--space-3);
   border: 0;
-  background: #fff;
-  color: #1f5fbf;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink-2);
   font: inherit;
+  font-size: var(--text-sm);
+  font-weight: 600;
   cursor: pointer;
 }
 
-.time-mode + .time-mode {
-  border-left: 1px solid #c9d3e3;
-}
-
 .time-mode[aria-pressed="true"] {
-  background: #1f5fbf;
-  color: #fff;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 1px 3px rgb(16 24 40 / 18%);
 }
 
 .time-stay {
-  color: #444;
+  color: var(--ink-2);
+  font-size: var(--text-sm);
 }
 
 .time-select {
   flex: 1;
   min-width: 0;
   min-height: 36px;
-  padding: 0 6px;
-  border: 1px solid #c9d3e3;
-  border-radius: 6px;
-  background: #fff;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
   color: inherit;
   /* 16px stops iPhones from zooming the page when a menu is tapped. */
   font: inherit;
-  font-size: 16px;
+  font-size: var(--text-md);
 }
 
 .time-mode:focus-visible,
 .time-select:focus-visible {
-  outline: 2px solid #1f5fbf;
   outline-offset: 1px;
 }
 
 .time-holiday {
-  margin-top: 6px;
-  padding: 4px 8px;
-  border-radius: 6px;
-  background: #e8f1ff;
-  color: #173f7a;
-  font-size: 13px;
+  margin-top: var(--space-1);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-size: var(--text-xs);
   line-height: 1.35;
 }
 

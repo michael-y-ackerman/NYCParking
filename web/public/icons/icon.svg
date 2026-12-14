@@ -1,6 +1,15 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <!-- Placeholder app icon (W29): a parking "P" with a risk dot. W31 may replace it. -->
-  <rect width="512" height="512" fill="#1f5fbf"/>
-  <path fill="#fff" d="M176 128h104c62 0 100 34 100 90s-38 90-100 90h-48v76h-56zm56 48v84h44c30 0 48-16 48-42s-18-42-48-42z"/>
-  <circle cx="356" cy="364" r="40" fill="#f28c28" stroke="#fff" stroke-width="12"/>
+  <!-- Curbcast (W31): a map pin over a curb in the map's risk colors. Same drawing as
+       src/ui/brand.ts and favicon.svg. Full-bleed square: the system rounds the corners. -->
+  <defs>
+    <linearGradient id="curb" x1="0" x2="1">
+      <stop offset="0" stop-color="#1a9850"/>
+      <stop offset=".5" stop-color="#fdae61"/>
+      <stop offset="1" stop-color="#e0442b"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" fill="#17202c"/>
+  <path d="M256 352 180.7 265.8A100 100 0 1 1 331.3 265.8Z" fill="#fff"/>
+  <circle cx="256" cy="200" r="40" fill="#17202c"/>
+  <rect x="148" y="374" width="216" height="30" rx="15" fill="url(#curb)"/>
 </svg>

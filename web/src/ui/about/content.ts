@@ -3,7 +3,7 @@
 
 /** One line shown at the bottom of the map until the user dismisses it. */
 export const NOTICE_TEXT =
-  "Ticket risk is an estimate from past tickets, not a guarantee. Always follow the posted signs.";
+  "Tap any curb to see your chance of a ticket there. It's an estimate from past tickets, not a guarantee: always follow the posted signs.";
 
 export interface Link {
   text: string;
@@ -19,13 +19,13 @@ export interface Credit {
   note?: string;
 }
 
-export const ABOUT_TITLE = "About this map";
+export const ABOUT_TITLE = "About Curbcast";
 
 export const DISCLAIMER_HEADING = "These are estimates";
 
 // Drawn from "Known pitfalls" in PROJECT.md. Makes no claims about how accurate the model is.
 export const DISCLAIMER: string[] = [
-  "This map estimates your chance of getting a parking ticket at a spot and time, based on tickets New York City issued in past years. For now it covers the Upper West Side.",
+  "Curbcast estimates your chance of getting a parking ticket at a spot and time, based on tickets New York City issued in past years. For now it covers the Upper West Side.",
   "It only sees tickets that were written, not every car that was parked illegally. A block with few tickets isn't necessarily safe: it may be quiet, its rules may have changed, or the data may have gaps.",
   "Enforcement changes over time, and some spots have very little data. The confidence level tells you how much each estimate has to go on.",
   "A low risk doesn't mean parking is allowed. Always follow the posted signs.",
@@ -55,6 +55,13 @@ export const CREDITS: Credit[] = [
     source: {
       text: "NYPD, via NYC Open Data",
       href: "https://data.cityofnewyork.us/d/y76i-bdw7",
+    },
+  },
+  {
+    what: "City border",
+    source: {
+      text: "Borough Boundaries, via NYC Open Data",
+      href: "https://data.cityofnewyork.us/d/wh2p-dxnf",
     },
   },
   {

@@ -8,7 +8,7 @@
 //
 // Bump VERSION to drop every cached file (e.g. after changing this file's rules).
 
-const VERSION = "v1";
+const VERSION = "v2"; // v2: W31 redesign (new icons, NYC mask)
 const CACHE = `app-shell-${VERSION}`;
 const SCOPE = new URL(self.registration.scope);
 const INDEX = new URL("./", SCOPE).href;
@@ -28,7 +28,8 @@ const MATCH = { ignoreVary: true };
 // Files with a content hash in their name never change, so the cached copy is always right.
 const IMMUTABLE = /\/assets\//;
 // Static files that change rarely: cached copy first, refreshed in the background.
-const STATIC = /\/(basemap|icons|sample)\/|\.webmanifest$|\/favicon\.svg$/;
+const STATIC =
+  /\/(basemap|icons|sample)\/|\.webmanifest$|\/favicon\.svg$|\/nyc-mask\.geojson$/;
 
 self.addEventListener("install", (event) => {
   event.waitUntil(

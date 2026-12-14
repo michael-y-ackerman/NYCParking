@@ -23,7 +23,7 @@ export function reminderIcs(r: Reminder): string {
   const lines = [
     "BEGIN:VCALENDAR",
     "VERSION:2.0",
-    "PRODID:-//NYC Parking Ticket Risk Map//EN",
+    "PRODID:-//Curbcast//EN",
     "CALSCALE:GREGORIAN",
     "METHOD:PUBLISH",
     "BEGIN:VEVENT",

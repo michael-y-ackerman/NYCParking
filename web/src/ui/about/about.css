@@ -1,36 +1,79 @@
-/* About button, first-use notice and About dialog. Mobile-first. */
+/* About button (the app's mark and name), first-use notice and About dialog. Mobile-first. */
 
 .about-button {
-  padding: 8px 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--tap);
+  padding: 0 var(--space-3) 0 var(--space-2);
   border: 0;
-  border-radius: 8px;
-  background: #fff;
-  box-shadow: 0 1px 4px rgb(0 0 0 / 25%);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-1);
   font: inherit;
-  font-size: 14px;
-  color: #1f5fbf;
+  font-size: var(--text-md);
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  color: var(--ink);
   cursor: pointer;
 }
 
-.about-button:focus-visible,
-.about-notice button:focus-visible,
-.about-close:focus-visible {
-  outline: 2px solid #1f5fbf;
-  outline-offset: 2px;
+.about-button svg {
+  flex: none;
+  display: block;
+  border-radius: 7px;
+}
+
+.about-button:hover {
+  background: var(--surface-2);
+}
+
+/* "About " is for screen readers: the button reads "About Curbcast". */
+.about-button-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Phones: just the mark, a square button, so the search box gets the width. */
+@media (max-width: 640px) {
+  .about-button {
+    justify-content: center;
+    width: var(--tap);
+    padding: 0;
+  }
+
+  .about-button svg {
+    width: 32px;
+    height: 32px;
+  }
+
+  .about-wordmark {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 }
 
 /* Bottom-left; leaves room on the right for MapLibre's attribution button. */
 .maplibregl-ctrl.about-notice {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   max-width: min(520px, calc(100vw - 64px));
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: rgb(255 255 255 / 95%);
-  box-shadow: 0 1px 4px rgb(0 0 0 / 25%);
-  font-size: 13px;
-  line-height: 1.35;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius);
+  background: var(--surface-glass);
+  box-shadow: var(--shadow-1);
+  font-size: var(--text-xs);
+  line-height: 1.4;
+  color: var(--ink-2);
 }
 
 /* On phones MapLibre's credits stretch across the bottom. Sit just above them. */
@@ -61,7 +104,7 @@
   border: 0;
   background: none;
   font: inherit;
-  color: #1f5fbf;
+  color: var(--accent);
   text-decoration: underline;
   cursor: pointer;
 }
@@ -69,12 +112,13 @@
 .about-notice-ok {
   flex: none;
   min-height: 36px;
-  padding: 6px 12px;
+  padding: 0 var(--space-3);
   border: 0;
-  border-radius: 6px;
-  background: #1f5fbf;
+  border-radius: var(--radius-sm);
+  background: var(--ink);
   font: inherit;
-  color: #fff;
+  font-weight: 600;
+  color: var(--on-ink);
   cursor: pointer;
 }
 
@@ -83,62 +127,84 @@
   max-height: calc(100dvh - 24px);
   padding: 0;
   border: 0;
-  border-radius: 12px;
-  box-shadow: 0 4px 24px rgb(0 0 0 / 30%);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-2);
   color: inherit;
 }
 
 .about-dialog::backdrop {
-  background: rgb(0 0 0 / 40%);
+  background: rgb(16 24 40 / 45%);
 }
 
 .about-body {
-  padding: 16px 20px 20px;
-  font-size: 15px;
-  line-height: 1.45;
+  padding: var(--space-5);
+  font-size: var(--text-md);
+  line-height: 1.5;
+}
+
+.about-brand {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-bottom: var(--space-2);
+}
+
+.about-brand svg {
+  flex: none;
 }
 
 .about-title {
-  margin: 0 0 4px;
-  font-size: 20px;
+  margin: 0;
+  font-size: var(--text-xl);
+  line-height: 1.2;
+}
+
+.about-body .about-tagline {
+  margin: 2px 0 0;
+  font-size: var(--text-sm);
+  color: var(--ink-2);
 }
 
 .about-body h3 {
-  margin: 16px 0 4px;
-  font-size: 16px;
+  margin: var(--space-5) 0 var(--space-1);
+  font-size: var(--text-xs);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-3);
 }
 
 .about-body p {
-  margin: 0 0 8px;
+  margin: 0 0 var(--space-2);
 }
 
 .about-body a {
-  color: #1f5fbf;
+  color: var(--accent);
 }
 
 .about-credits {
-  margin: 0 0 8px;
+  margin: 0 0 var(--space-2);
   padding-left: 20px;
 }
 
 .about-credits li {
-  margin-bottom: 4px;
+  margin-bottom: var(--space-1);
 }
 
 .about-small {
-  font-size: 13px;
-  color: #555;
+  font-size: var(--text-sm);
+  color: var(--ink-2);
 }
 
 .about-close {
   display: block;
   width: 100%;
-  min-height: 44px;
-  margin-top: 16px;
+  min-height: var(--tap);
+  margin-top: var(--space-4);
   border: 0;
-  border-radius: 8px;
-  background: #1f5fbf;
+  border-radius: var(--radius);
+  background: var(--ink);
   font: inherit;
-  color: #fff;
+  font-weight: 600;
+  color: var(--on-ink);
   cursor: pointer;
 }

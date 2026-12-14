@@ -103,6 +103,9 @@ test("tapping a block-face opens the panel with a percentage", async ({
   await expect(panel(page).locator(".spot-context")).toContainText(
     "starting now",
   );
+  // The detail folds under "More about this spot" (W31).
+  await expect(panel(page).locator(".spot-history")).toBeHidden();
+  await panel(page).getByText("More about this spot").click();
   // Ticket history and fines (W28), from the block-stats tiles.
   await expect(panel(page).locator(".spot-history")).toContainText(
     "Ticket history here",

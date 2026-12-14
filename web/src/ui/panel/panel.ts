@@ -1,6 +1,10 @@
 // Spot panel: tap a block-face (or pick a place in search) to see the chance of a ticket
-// for your stay, how sure we are, and how the risk changes over the next hours.
-// A bottom sheet on phones, a card on the right on wider screens.
+// for your stay, how sure we are, and when to park or move.
+// A bottom sheet on phones (peek / half / full, W31), a card on the right on wider screens.
+//
+// Order (W31): the answer first (percent, word, when to move, cost), then what you can do
+// (park, share, best times, a safer spot nearby). The detail (hour-by-hour chart, the week
+// grid, the curb's rules and its ticket history) folds under "More about this spot".
 
 import type {
   MapGeoJSONFeature,
@@ -103,12 +107,28 @@ export type SpotListener = (spot: Spot | null) => void;
 /** Builds extra buttons shown in the panel for a spot (W29: "I parked here", "Share"). */
 export type SpotActions = (spot: Spot) => HTMLElement[];
 
+/**
+ * How much of a phone screen the bottom sheet takes (W31). "peek" shows the street and the
+ * answer, "half" (the default) the main part, "full" everything. Wider screens ignore it.
+ */
+export type SheetState = "peek" | "half" | "full";
+const SHEET_STATES: SheetState[] = ["peek", "half", "full"];
+/** A drag on the sheet's handle shorter than this (px) counts as a tap. */
+const DRAG_MIN_PX = 24;
+
+export const MORE_LABEL = "More about this spot";
+
 export class SpotPanel {
   private readonly map: MapLibreMap;
   private readonly root: HTMLElement;
   private readonly body: HTMLElement;
   /** Under the spot's details: other features (W27 nearby spots) fill this. */
   readonly extra: HTMLElement;
+  /** "More about this spot": kept across redraws so it stays open or closed. */
+  private readonly more: HTMLDetailsElement;
+  private readonly moreBody: HTMLElement;
+  private readonly note: HTMLElement;
+  private sheet: SheetState = "half";
   private readonly openListeners: OpenListener[] = [];
   private readonly clearListeners: (() => void)[] = [];
   private stay: StayTime;
@@ -151,7 +171,38 @@ export class SpotPanel {
     this.extra = document.createElement("div");
     this.extra.className = "spot-extra";
 
-    this.root.append(close, this.body, this.extra);
+    this.more = el("details", "spot-more");
+    const summary = el("summary", "spot-more-summary");
+    summary.append(
+      el("span", "spot-more-title", MORE_LABEL),
+      el(
+        "span",
+        "spot-more-hint",
+        "Hour by hour, the week, curb rules, ticket history",
+      ),
+    );
+    this.moreBody = el("div", "spot-more-body");
+    this.more.append(summary, this.moreBody);
+    // Opening the detail from a peeking sheet makes room for it.
+    this.more.addEventListener("toggle", () => {
+      if (this.more.open && this.sheet === "peek") this.setSheet("half");
+    });
+
+    this.note = el(
+      "p",
+      "spot-note",
+      "Estimate from past tickets. Not a guarantee. Always follow the posted signs.",
+    );
+
+    this.root.append(
+      this.sheetHandle(),
+      close,
+      this.body,
+      this.extra,
+      this.more,
+      this.note,
+    );
+    this.applySheet("half");
     document.body.append(this.root);
 
     this.root.addEventListener("keydown", (e) => {
@@ -175,6 +226,58 @@ export class SpotPanel {
     map.on("mouseleave", RISK_LAYER_ID, () => {
       map.getCanvas().style.cursor = "";
     });
+  }
+
+  /**
+   * The phone sheet's grab handle: tap to step peek, half, full and back to peek, or drag
+   * it up or down a step (down from peek closes). Hidden on wider screens.
+   */
+  private sheetHandle(): HTMLButtonElement {
+    const handle = el("button", "spot-grab");
+    handle.type = "button";
+    handle.setAttribute("aria-label", "Resize the panel");
+    let from: number | null = null;
+    let dragged = false;
+    handle.addEventListener("pointerdown", (e) => {
+      from = e.clientY;
+      dragged = false;
+      handle.setPointerCapture(e.pointerId);
+    });
+    handle.addEventListener("pointercancel", () => {
+      from = null;
+    });
+    handle.addEventListener("pointerup", (e) => {
+      if (from === null) return;
+      const dy = e.clientY - from;
+      from = null;
+      if (Math.abs(dy) < DRAG_MIN_PX) return;
+      dragged = true;
+      const next = SHEET_STATES.indexOf(this.sheet) + (dy < 0 ? 1 : -1);
+      if (next < 0) this.close();
+      else this.setSheet(SHEET_STATES[Math.min(next, SHEET_STATES.length - 1)]);
+    });
+    handle.addEventListener("click", () => {
+      if (dragged) {
+        dragged = false;
+        return;
+      }
+      const i = SHEET_STATES.indexOf(this.sheet);
+      this.setSheet(SHEET_STATES[(i + 1) % SHEET_STATES.length]);
+    });
+    return handle;
+  }
+
+  /** Set the phone sheet's size and keep the picked spot in view. */
+  setSheet(state: SheetState): void {
+    this.applySheet(state);
+    if (state === "peek") this.root.scrollTop = 0;
+    const spot = this.selected;
+    if (spot) requestAnimationFrame(() => this.reveal([spot]));
+  }
+
+  private applySheet(state: SheetState): void {
+    this.sheet = state;
+    this.root.dataset.sheet = state;
   }
 
   /** Change the stay (the time controls call this). Re-renders an open panel. */
@@ -210,6 +313,8 @@ export class SpotPanel {
     this.pickToken++;
     this.selected = { props, lng: at.lng, lat: at.lat };
     setHighlight(this.map, String(props.id));
+    // A freshly opened sheet starts at half height; an open one keeps the size it has.
+    if (this.root.hidden) this.applySheet("half");
     this.render();
     this.root.hidden = false;
     this.root.scrollTop = 0;
@@ -358,6 +463,9 @@ export class SpotPanel {
       nodes.push(button);
     }
     this.body.replaceChildren(...nodes);
+    this.more.hidden = true;
+    this.note.hidden = true;
+    if (this.root.hidden) this.applySheet("half");
     this.root.hidden = false;
     this.reveal([{ lng, lat }]);
   }
@@ -449,12 +557,6 @@ export class SpotPanel {
       riskChartSvg(props, startHour, durationHours),
     );
 
-    const note = el(
-      "p",
-      "spot-note",
-      "Estimate from past tickets. Not a guarantee.",
-    );
-
     // Ticket history and fines (W28), from the block-stats tiles.
     const stats = findBlockStats(this.map, String(props.id));
     // The curb's rules, hydrants and bus stops (W25), from the curb tiles.
@@ -486,10 +588,11 @@ export class SpotPanel {
     actions.hidden = actions.childElementCount === 0;
 
     // Redrawing replaces the buttons, so remember which planning button had focus.
-    const focused = this.body.contains(document.activeElement)
+    const focused = this.root.contains(document.activeElement)
       ? (document.activeElement as HTMLElement).dataset.pick
       : undefined;
 
+    // The answer and what to do about it.
     this.body.replaceChildren(
       heading,
       sub,
@@ -500,7 +603,6 @@ export class SpotPanel {
       ...(cost ? [cost] : []),
       actions,
       confidence,
-      chart,
       bestTimesSection(
         props,
         nowHour,
@@ -508,13 +610,18 @@ export class SpotPanel {
         // The seven days the best times and the week grid cover.
         suspensionsDuring(getHolidays(), clock, nowHour - (nowHour % 24), 168),
       ),
+    );
+    // The detail, folded away.
+    this.moreBody.replaceChildren(
+      chart,
       weekSection(props, nowHour, startHour, durationHours),
       ...(curb ? [curbSection(curb, risk)] : []),
       ...(history ? [history] : []),
-      note,
     );
+    this.more.hidden = false;
+    this.note.hidden = false;
     if (focused) {
-      this.body
+      this.root
         .querySelector<HTMLElement>(`[data-pick="${focused}"]`)
         ?.focus({ preventScroll: true });
     }

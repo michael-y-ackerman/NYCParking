@@ -1,12 +1,12 @@
 {
-  "name": "NYC Parking Ticket Risk Map",
-  "short_name": "Ticket Risk",
-  "description": "Your chance of a parking ticket, by curb and hour, from past NYC tickets.",
+  "name": "Curbcast: NYC parking ticket forecast",
+  "short_name": "Curbcast",
+  "description": "The ticket forecast for New York curbs: your chance of a parking ticket, by curb and hour, from past NYC tickets.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "background_color": "#ffffff",
-  "theme_color": "#1f5fbf",
+  "theme_color": "#17202c",
   "icons": [
     { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
     { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
