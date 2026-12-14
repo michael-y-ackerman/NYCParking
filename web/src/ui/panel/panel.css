@@ -109,6 +109,12 @@
   color: #333;
 }
 
+.spot-long {
+  margin: 8px 0 0;
+  font-size: 14px;
+  color: #333;
+}
+
 .spot-conf {
   margin: 12px 0 0;
   padding-left: 18px;

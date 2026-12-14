@@ -260,3 +260,22 @@ for (const [width, height] of [
     }
   });
 }
+
+// Long stays turn most of the map orange or red, so the key and the panel say why (W21).
+test("a stay of 8 hours or more gets a note", async ({ page }) => {
+  await tapBlockFace(page);
+  const note = "Long stays are riskier almost everywhere";
+  await expect(page.getByText(note)).toHaveCount(0);
+
+  const stay = page.getByRole("combobox", { name: "How long you're staying" });
+  await stay.selectOption("8");
+  await expect(panel(page).getByText(note)).toBeVisible();
+  // On short screens the key is hidden while the panel is open, so check it after closing.
+  await panel(page).getByRole("button", { name: "Close" }).click();
+  await expect(
+    page.getByRole("group", { name: "Map key" }).getByText(note),
+  ).toBeVisible();
+
+  await stay.selectOption("1");
+  await expect(page.getByText(note)).toBeHidden();
+});

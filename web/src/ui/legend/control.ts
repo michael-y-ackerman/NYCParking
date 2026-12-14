@@ -1,7 +1,7 @@
 // Map key (bottom-left): what the line colors and widths mean (W6).
 
 import type { IControl } from "maplibre-gl";
-import { legendGradient, legendTicks } from "./scale";
+import { legendGradient, legendTicks, longStayNote } from "./scale";
 import "./legend.css";
 
 export const LEGEND_TITLE = "Chance of a ticket during your stay";
@@ -12,6 +12,7 @@ const LEGEND_COLOR_DESCRIPTION =
 
 export class LegendControl implements IControl {
   private readonly root: HTMLElement;
+  private readonly longStay: HTMLElement;
 
   constructor() {
     this.root = el("div", "maplibregl-ctrl risk-legend");
@@ -36,13 +37,24 @@ export class LegendControl implements IControl {
     sample.setAttribute("aria-hidden", "true");
     note.append(sample, LEGEND_WIDTH_NOTE);
 
+    this.longStay = el("div", "risk-legend-long");
+    this.longStay.hidden = true;
+
     this.root.append(
       el("div", "risk-legend-title", LEGEND_TITLE),
       el("span", "risk-legend-sr", LEGEND_COLOR_DESCRIPTION),
       bar,
       ticks,
       note,
+      this.longStay,
     );
+  }
+
+  /** Show or hide the long-stay note for the chosen stay length. */
+  setStay(stayHours: number): void {
+    const note = longStayNote(stayHours);
+    this.longStay.textContent = note;
+    this.longStay.hidden = note === null;
   }
 
   onAdd(): HTMLElement {

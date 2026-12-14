@@ -41,6 +41,11 @@
   color: #444;
 }
 
+.risk-legend-long {
+  margin-top: 4px;
+  font-weight: 600;
+}
+
 .risk-legend-thin {
   flex: none;
   width: 18px;

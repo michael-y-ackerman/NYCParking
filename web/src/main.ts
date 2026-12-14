@@ -168,7 +168,10 @@ map.addControl(time, "top-left");
 
 // Map key for the line colors (W6). Added first among the bottom-left cards, so it stays
 // at the bottom and the notice and car card stack above it.
-map.addControl(new LegendControl(), "bottom-left");
+const legend = new LegendControl();
+legend.setStay(initial.stayHours);
+time.onChange((sel) => legend.setStay(sel.stayHours));
+map.addControl(legend, "bottom-left");
 
 // Curbs are drawn from zoom 14 (C3); zoomed out further, a button offers to zoom in.
 addZoomHint(map);

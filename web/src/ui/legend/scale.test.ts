@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { RISK_COLOR_STOPS } from "../../layers/riskLayer";
-import { legendGradient, legendTicks } from "./scale";
+import { legendGradient, legendTicks, longStayNote } from "./scale";
 
 describe("legendGradient", () => {
   it("places each color where the map's linear scale puts it", () => {
@@ -34,5 +34,13 @@ describe("legendTicks", () => {
       { position: 50, label: "25%" },
       { position: 100, label: "50%+" },
     ]);
+  });
+});
+
+describe("longStayNote", () => {
+  it("appears from 8 hours", () => {
+    expect(longStayNote(6)).toBeNull();
+    expect(longStayNote(8)).toBe("Long stays are riskier almost everywhere");
+    expect(longStayNote(24)).not.toBeNull();
   });
 });
