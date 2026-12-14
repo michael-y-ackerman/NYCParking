@@ -10,7 +10,7 @@ import {
   type CurbInfo,
   type CurbItem,
 } from "../../curb";
-import { CURB_BADGES, CURB_SOURCE_ID } from "../../layers/curbLayer";
+import { badgeSvg, CURB_BADGES, CURB_SOURCE_ID } from "../../layers/curbLayer";
 import { formatDuration, formatPercent } from "./format";
 import { expectedCost, formatDollars } from "./history";
 
@@ -215,12 +215,12 @@ export function curbSection(curb: CurbInfo, risk: number): HTMLElement {
 function mapKey(): HTMLElement {
   const key = el("p", "spot-curb-key", "Zoom in to see them on the map:");
   for (const kind of CURB_POINT_KINDS) {
-    const badge = CURB_BADGES[kind];
     const item = el("span", "spot-curb-key-item");
-    const dot = el("span", "spot-curb-badge", badge.letter);
-    dot.style.background = badge.color;
-    dot.setAttribute("aria-hidden", "true");
-    item.append(dot, document.createTextNode(badge.name));
+    const icon = el("span", "spot-curb-badge");
+    // The same drawing as on the map; the SVG is built from our own constants, not user data.
+    icon.innerHTML = badgeSvg(kind);
+    icon.setAttribute("aria-hidden", "true");
+    item.append(icon, document.createTextNode(CURB_BADGES[kind].name));
     key.append(item);
   }
   return key;

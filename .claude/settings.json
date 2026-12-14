@@ -27,10 +27,15 @@
       "Bash(git worktree add *)",
       "Bash(git worktree list*)",
       "Bash(git rev-parse *)",
-      "Bash(git check-ignore *)"
+      "Bash(git check-ignore *)",
+      "Bash(git push origin task/*)",
+      "Bash(git push -u origin task/*)"
     ],
     "deny": [
-      "Bash(git push*)",
+      "Bash(git push origin main*)",
+      "Bash(git push origin HEAD:main*)",
+      "Bash(git push --force*)",
+      "Bash(git push -f*)",
       "Bash(git reset --hard*)",
       "Bash(git clean*)",
       "Bash(rm -rf*)",

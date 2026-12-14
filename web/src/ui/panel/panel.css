@@ -436,10 +436,11 @@
   display: inline-block;
   width: 16px;
   height: 16px;
-  border-radius: 50%;
-  color: #fff;
-  font-size: 10px;
-  font-weight: 700;
-  line-height: 16px;
-  text-align: center;
+  vertical-align: middle;
+}
+
+.spot-curb-badge svg {
+  display: block;
+  width: 100%;
+  height: 100%;
 }

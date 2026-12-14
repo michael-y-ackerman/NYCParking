@@ -375,5 +375,6 @@ Deferred questions and checks to come back to. Each one says why it matters and 
 - [ ] **`COVERAGE_RADIUS_M` (`schema.py`) repeats `PICK_RADIUS_M` (`panel.ts`)** (W15). Change them together, or share one constant.
 - [ ] **"Safer spot" (W27) still ignores rules** (W25). The curb tiles now carry the rules, so `rankNearby` could use them. *To settle:* a later task.
 - [ ] **Curb badges are dense on desktop at zoom 16.5–17** (W25). *To settle:* W31's design pass: a later zoom, or signposts only from 17.5.
+- [ ] **Curb icons don't look good yet** (hydrant, bus stop, meter, sign; `web/src/layers/curbLayer.ts`, `badgeSvg`). They replaced the letters H/B/$/S, but the drawings are rough and not clearly readable at map size. *Why it matters:* the map and the spot-panel key use the same drawings, so a weak icon hurts both. *To settle:* the owner looks at them at zoom 17+ (`npm run dev`) and the glyphs get redrawn, probably as a small icon set rather than hand-built shapes.
 - [ ] **Before citywide (C4): `curbs.geojson` is built in memory, and sign and meter matching is unchecked outside the UWS** (W25, same as R1).
 - [ ] **Browser test can fail if tiles are rebuilt during a run** (W33): the shared `data/tiles/` file gets rewritten mid-run ("Wrong magic number for PMTiles archive"). Rerun to confirm; see the open issue about sessions sharing a checkout.
