@@ -31,14 +31,24 @@ const BROOKLYN = {
   lat: 40.6727,
 };
 
-// The Great Lawn in Central Park: inside the risk data's bounding box (it takes in a
-// sliver of the park), but about 500 m from the nearest curb with data.
+// The Great Lawn in Central Park: inside the risk data's bounding box, but outside the
+// coverage outline the tiles carry (about 500 m from the nearest curb with data).
 const GREAT_LAWN = {
   match: /great lawn/i,
   name: "GREAT LAWN",
   borough: "Manhattan",
   lng: -73.9665,
   lat: 40.7812,
+};
+
+// The middle of the American Museum of Natural History's block: inside the coverage outline
+// (holes that small are filled in), but about 120 m from the nearest curb.
+const MUSEUM = {
+  match: /museum/i,
+  name: "AMERICAN MUSEUM OF NATURAL HISTORY",
+  borough: "Manhattan",
+  lng: -73.974,
+  lat: 40.7815,
 };
 
 const panel = (page: Page) =>
@@ -69,7 +79,7 @@ test.describe("with the dev server", () => {
 
   test.beforeEach(async ({ page }) => {
     errors = collectErrors(page);
-    await mockGeoSearchPlaces(page, [BROOKLYN, GREAT_LAWN]);
+    await mockGeoSearchPlaces(page, [BROOKLYN, GREAT_LAWN, MUSEUM]);
   });
 
   test.afterEach(() => {
@@ -99,11 +109,22 @@ test.describe("with the dev server", () => {
     await expect.poll(() => pinOnScreen(page)).toBe(false);
   });
 
-  test("a search inside the area but away from any curb says so", async ({
+  test("a search in Central Park, beside the covered area, is outside it", async ({
     page,
   }) => {
     await openApp(page);
     await searchAndPick(page, "Great Lawn");
+
+    await expect(panel(page).getByRole("heading", { level: 2 })).toHaveText(
+      "No data here yet",
+    );
+  });
+
+  test("a search inside the area but away from any curb says so", async ({
+    page,
+  }) => {
+    await openApp(page);
+    await searchAndPick(page, "Museum of Natural History");
 
     await expect(panel(page).getByRole("heading", { level: 2 })).toHaveText(
       "No street with data right here",

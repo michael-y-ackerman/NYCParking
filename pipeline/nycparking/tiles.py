@@ -9,6 +9,9 @@ Reads a GeoJSON FeatureCollection of block-faces in the risk contract format, ch
 and writes data/tiles/risk.pmtiles (source layer "blockfaces"). The web dev server serves
 data/tiles at /tiles/*; production will serve the file from R2.
 
+The file's metadata also gets the covered area's outline (schema.RISK_COVERAGE_KEY, W15),
+computed here from the block-faces with DuckDB's spatial extension.
+
 tippecanoe runs in Docker. The image is built once from tippecanoe's GitHub release
 (TIPPECANOE_VERSION) and reused. Tiles exist at one zoom, schema.RISK_TILE_ZOOM (C3): the
 map stretches them when zoomed in further and shows no curbs when zoomed out past it.
@@ -29,6 +32,8 @@ import random
 import struct
 import subprocess
 from pathlib import Path
+
+import duckdb
 
 from nycparking import config, schema
 
@@ -53,6 +58,11 @@ SIDES = ("N", "S", "E", "W")
 # tiles decoded. Each decoded tile is checked whole, every feature in it.
 CHECK_SAMPLE = 200
 CHECK_MAX_TILES = 20
+# Coverage outline: points dropped if within this of the simplified line (NY State Plane
+# feet), and decimals kept (5 is about 1 m).
+OUTLINE_SIMPLIFY_FT = 30
+OUTLINE_DECIMALS = 5
+FEET_PER_METER = 3.280833
 # Printed after each tile by decode_command.
 DECODE_END = "@@END-OF-TILE@@"
 
@@ -121,6 +131,68 @@ def validate_risk(data: dict) -> dict[str, dict]:
     if problems:
         raise RiskInputError("invalid risk input:\n  " + "\n  ".join(problems))
     return expected
+
+
+# ---------------------------------------------------------------------------
+# Coverage outline (no Docker needed)
+# ---------------------------------------------------------------------------
+
+
+def coverage_outline(
+    input_path: Path,
+    radius_m: float = schema.COVERAGE_RADIUS_M,
+    min_hole_m2: float = schema.COVERAGE_MIN_HOLE_M2,
+) -> dict:
+    """The area within `radius_m` of the block-faces in a risk GeoJSON file.
+
+    Returns a GeoJSON MultiPolygon. Holes smaller than `min_hole_m2` are filled.
+    """
+    con = duckdb.connect()
+    con.sql("install spatial; load spatial")
+    path = Path(input_path).as_posix().replace("'", "''")
+    # Buffered in NY State Plane (feet), where distances are true.
+    (text,) = con.sql(
+        f"""
+        with outline as (
+            select st_union_agg(st_buffer(
+                st_transform(geom, 'EPSG:4326', 'EPSG:2263', always_xy := true),
+                {radius_m * FEET_PER_METER}, 4)) as g
+            from st_read('{path}')
+        )
+        select st_asgeojson(st_simplifypreservetopology(g, {OUTLINE_SIMPLIFY_FT})) from outline
+        """
+    ).fetchall()[0]
+    shape = json.loads(text)
+    polygons = shape["coordinates"] if shape["type"] == "MultiPolygon" else [shape["coordinates"]]
+    min_hole_ft2 = min_hole_m2 * FEET_PER_METER**2
+    kept = [
+        [outer, *(h for h in holes if _ring_area(h) >= min_hole_ft2)] for outer, *holes in polygons
+    ]
+    return {"type": "MultiPolygon", "coordinates": _to_lonlat(con, kept)}
+
+
+def _ring_area(ring: list) -> float:
+    """Area inside a closed ring, in the square of its coordinates' unit (shoelace)."""
+    x0, y0 = ring[0][:2]
+    total = sum(
+        (a[0] - x0) * (b[1] - y0) - (b[0] - x0) * (a[1] - y0)
+        for a, b in zip(ring, ring[1:], strict=False)
+    )
+    return abs(total) / 2
+
+
+def _to_lonlat(con: duckdb.DuckDBPyConnection, polygons: list) -> list:
+    """MultiPolygon coordinates from NY State Plane feet to rounded [lon, lat]."""
+    shape = json.dumps({"type": "MultiPolygon", "coordinates": polygons})
+    (text,) = con.execute(
+        """select st_asgeojson(st_transform(
+            st_geomfromgeojson(?), 'EPSG:2263', 'EPSG:4326', always_xy := true))""",
+        [shape],
+    ).fetchall()[0]
+    return [
+        [[[round(v, OUTLINE_DECIMALS) for v in point] for point in ring] for ring in polygon]
+        for polygon in json.loads(text)["coordinates"]
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -323,6 +395,31 @@ def read_header(pmtiles_path: Path) -> dict:
     }
 
 
+def add_metadata(pmtiles_path: Path, extra: dict) -> None:
+    """Add keys to a PMTiles (v3) file's metadata JSON, rewriting the file.
+
+    tippecanoe has no option for this. The sections are written back in the usual order
+    (header, root directory, metadata, leaf directories, tiles) with the header's offsets
+    updated; directory entries are relative to their section, so they stay valid.
+    """
+    pmtiles_path = Path(pmtiles_path)
+    data = pmtiles_path.read_bytes()
+    header = bytearray(data[:127])
+    # (offset, length) of root directory, metadata, leaf directories, tile data.
+    values = struct.unpack("<8Q", header[8:72])
+    sections = [data[o : o + n] for o, n in zip(values[::2], values[1::2], strict=True)]
+    gzipped = header[97] == 2  # internal compression
+    meta = json.loads(gzip.decompress(sections[1]) if gzipped else sections[1])
+    meta.update(extra)
+    encoded = json.dumps(meta, separators=(",", ":")).encode()
+    sections[1] = gzip.compress(encoded, mtime=0) if gzipped else encoded
+    offset = len(header)
+    for i, section in enumerate(sections):
+        struct.pack_into("<QQ", header, 8 + 16 * i, offset, len(section))
+        offset += len(section)
+    pmtiles_path.write_bytes(bytes(header) + b"".join(sections))
+
+
 def check_tiles(
     pmtiles_path: Path,
     expected: dict[str, dict],
@@ -375,7 +472,7 @@ def build_tiles(
     image: str = TIPPECANOE_IMAGE,
     check: bool = True,
 ) -> dict[str, int]:
-    """Validate the risk GeoJSON, tile it, and (by default) check the result.
+    """Validate the risk GeoJSON, tile it, add the coverage outline, and (by default) check.
 
     Returns what check_tiles found (empty if check=False).
     """
@@ -385,6 +482,7 @@ def build_tiles(
     ensure_image(image)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     _run(tippecanoe_command(input_path, output_path, image), "tippecanoe")
+    add_metadata(output_path, {schema.RISK_COVERAGE_KEY: coverage_outline(input_path)})
     if not check:
         return {}
     points = {f["properties"]["id"]: first_point(f["geometry"]) for f in data["features"]}

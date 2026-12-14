@@ -56,6 +56,14 @@ CLEAN_TICKET_COLUMNS: dict[str, str] = {
 # ---------------------------------------------------------------------------
 RISK_SOURCE_LAYER = "blockfaces"
 RISK_TILE_ZOOM = 14
+# Covered area (W15): the PMTiles metadata of risk.pmtiles holds, under this key, a GeoJSON
+# MultiPolygon ([lon, lat]) around every block-face in the file: everywhere within
+# COVERAGE_RADIUS_M of one, with holes smaller than COVERAGE_MIN_HOLE_M2 (big blocks,
+# campuses) filled in. The web app says "No data here yet" for places outside it.
+RISK_COVERAGE_KEY = "coverage"
+# The app's tap radius (PICK_RADIUS_M in web/src/ui/panel/panel.ts).
+COVERAGE_RADIUS_M = 60
+COVERAGE_MIN_HOLE_M2 = 200_000
 
 # Hour-of-week index: 0 = Monday 00:00-00:59 ... 167 = Sunday 23:00-23:59, NYC local time.
 HOURS_PER_WEEK = 168

@@ -1,10 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { noDataKind, noDataMessage } from "./nodata";
+import type { Coverage } from "../../layers/coverage";
 
-const UWS: [[number, number], [number, number]] = [
-  [-73.995, 40.768],
-  [-73.955, 40.806],
-];
+const UWS: Coverage = {
+  bounds: [
+    [-73.995, 40.768],
+    [-73.955, 40.806],
+  ],
+  outline: null,
+};
 
 describe("noDataKind", () => {
   it("is 'outside' beyond the covered area", () => {
