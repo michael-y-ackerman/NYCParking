@@ -6,6 +6,7 @@ import { basemapLayers } from "./layers/basemap";
 import { addRiskLayer, chooseRiskData, setRiskStay } from "./layers/riskLayer";
 import "./style.css";
 import { addAbout } from "./ui/about";
+import { LegendControl } from "./ui/legend";
 import { NearbyFinder } from "./ui/nearby";
 import { MyCar } from "./ui/mycar";
 import { SpotPanel } from "./ui/panel";
@@ -163,6 +164,10 @@ map.addControl(
 // The time bar sits right under the search box (W14). At the top, the spot panel never
 // covers it: on phones the panel is a bottom sheet, on wider screens a card on the right.
 map.addControl(time, "top-left");
+
+// Map key for the line colors (W6). Added first among the bottom-left cards, so it stays
+// at the bottom and the notice and car card stack above it.
+map.addControl(new LegendControl(), "bottom-left");
 
 // About button (top-right) and a one-line disclaimer until the user closes it.
 addAbout(map);
