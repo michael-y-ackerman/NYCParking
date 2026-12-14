@@ -10,6 +10,7 @@ import type {
 import { riskCoverage } from "../../layers/coverage";
 import { addCurbLayer } from "../../layers/curbLayer";
 import { RISK_LAYER_ID } from "../../layers/riskLayer";
+import { longStayNote } from "../legend/scale";
 import {
   hourOfWeek,
   RISK_MIN_ZOOM,
@@ -421,6 +422,11 @@ export class SpotPanel {
     number.append(big, word);
     answer.append(number, context);
 
+    const longStayText = longStayNote(durationHours);
+    const longStay = longStayText
+      ? el("p", "spot-long", `${longStayText}.`)
+      : null;
+
     const confidence = el("p", `spot-conf spot-conf-${conf}`);
     confidence.append(
       el("strong", "", confidenceLabel(conf)),
@@ -472,6 +478,7 @@ export class SpotPanel {
       heading,
       sub,
       answer,
+      ...(longStay ? [longStay] : []),
       ...(moveBy ? [moveBy] : []),
       ...(cost ? [cost] : []),
       actions,

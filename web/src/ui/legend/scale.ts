@@ -11,6 +11,19 @@ export interface Tick {
 
 type Stops = typeof RISK_COLOR_STOPS;
 
+/** From this stay length on, most curbs turn orange or red, so we say why (W21). */
+export const LONG_STAY_HOURS = 8;
+
+/**
+ * The note for a long stay, shown in the map key and the spot panel, or null. The colors
+ * aren't rescaled, so the same color means the same chance at every stay length.
+ */
+export function longStayNote(stayHours: number): string | null {
+  return stayHours >= LONG_STAY_HOURS
+    ? "Long stays are riskier almost everywhere"
+    : null;
+}
+
 /** Position of a chance (0–1) along the bar: linear, ending at the last color stop. */
 function position(p: number, stops: Stops): number {
   return Math.round((p / stops[stops.length - 1][0]) * 1000) / 10;
