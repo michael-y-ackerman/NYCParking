@@ -1,0 +1,200 @@
+name: CI and deploy
+
+# Every push: lint, format check, tests and build. Only if all of that passes:
+# - `main` goes to the live site, any other branch to its own preview address.
+# - The public map bucket is set up (safe to repeat) and the basemap built if missing.
+#
+# Needs the repo secrets CLOUDFLARE_API_TOKEN (Cloudflare Pages: Edit, Workers R2 Storage:
+# Edit) and R2_ACCOUNT_ID. The raw ticket bucket (R2_BUCKET) stays private.
+#
+# By hand (Actions tab -> this workflow -> Run workflow): tick "rebuild basemap" for
+# fresher OpenStreetMap data.
+
+on:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+    inputs:
+      rebuild_basemap:
+        description: "Rebuild the NYC basemap from the newest OpenStreetMap build"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  PAGES_PROJECT: nycparking
+  # Public: map files only. Its address is also in web/src/tiles.ts.
+  TILES_BUCKET: nycparking-tiles
+  PMTILES_VERSION: 1.31.2
+
+jobs:
+  pipeline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: pipeline
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: pip install -e ".[dev]"
+      - run: ruff check .
+      - run: ruff format --check .
+      - run: pytest
+
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run format:check
+      - run: npm test
+      - run: npm run build
+      # The deploy job publishes exactly this build.
+      - uses: actions/upload-artifact@v6
+        with:
+          name: web-dist
+          path: web/dist
+          retention-days: 7
+
+  deploy:
+    needs: [pipeline, web]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Deploys of one branch run one at a time, so an older push can't overwrite a newer one.
+    concurrency:
+      group: deploy-${{ github.ref }}
+      cancel-in-progress: false
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+    steps:
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: Install wrangler
+        run: npm install -g wrangler@4
+
+      - name: Create the Pages project
+        id: pages
+        run: |
+          api="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/$PAGES_PROJECT"
+          auth="Authorization: Bearer $CLOUDFLARE_API_TOKEN"
+          if ! curl -fsS -H "$auth" "$api" > project.json; then
+            wrangler pages project create "$PAGES_PROJECT" --production-branch main
+            curl -fsS -H "$auth" "$api" > project.json
+          fi
+          # Usually <project>.pages.dev; Cloudflare adds a suffix if that name is taken.
+          echo "host=$(jq -r .result.subdomain project.json)" >> "$GITHUB_OUTPUT"
+
+      - name: Set up the public map bucket
+        id: bucket
+        env:
+          SITE_HOST: ${{ steps.pages.outputs.host }}
+          DATA_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: |
+          # Never make the raw ticket bucket public.
+          if [ "$TILES_BUCKET" = "$DATA_BUCKET" ]; then
+            echo "TILES_BUCKET is the private data bucket. Stopping."
+            exit 1
+          fi
+          wrangler r2 bucket info "$TILES_BUCKET" > /dev/null || wrangler r2 bucket create "$TILES_BUCKET"
+
+          # Browsers may read the map files (in byte ranges) from the site, its previews
+          # and the local dev and preview servers.
+          jq -n --arg host "$SITE_HOST" '{rules: [{
+              allowed: {
+                origins: [
+                  "https://\($host)", "https://*.\($host)",
+                  "http://localhost:5173", "http://localhost:5174",
+                  "http://localhost:5175", "http://localhost:4173"
+                ],
+                methods: ["GET", "HEAD"],
+                headers: ["range", "if-match"]
+              },
+              exposeHeaders: ["etag", "content-range", "content-length", "accept-ranges"],
+              maxAgeSeconds: 86400
+            }]}' > cors.json
+          wrangler r2 bucket cors set "$TILES_BUCKET" --file cors.json --force
+          wrangler r2 bucket cors list "$TILES_BUCKET"
+
+          wrangler r2 bucket dev-url enable "$TILES_BUCKET" --force
+          url=$(wrangler r2 bucket dev-url get "$TILES_BUCKET" | grep -o 'https://pub-[a-z0-9]*\.r2\.dev' | head -n 1)
+          if [ -z "$url" ]; then
+            echo "Couldn't read the bucket's public address"
+            exit 1
+          fi
+          echo "Public map files: $url"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+
+      - name: Build and upload the basemap
+        env:
+          TILES_URL: ${{ steps.bucket.outputs.url }}
+          REBUILD: ${{ github.event.inputs.rebuild_basemap }}
+        run: |
+          # The number is the tile format version web/ reads (@protomaps/basemaps).
+          name=basemap-v4.pmtiles
+          if [ "$REBUILD" != "true" ] && curl -fsSI "$TILES_URL/$name" > /dev/null; then
+            echo "$name is already there"
+            exit 0
+          fi
+          curl -fsSL "https://github.com/protomaps/go-pmtiles/releases/download/v$PMTILES_VERSION/go-pmtiles_${PMTILES_VERSION}_Linux_x86_64.tar.gz" | tar -xz pmtiles
+          build=$(curl -fsSL https://build-metadata.protomaps.dev/builds.json |
+            jq -r '[.[] | select(.version | startswith("4."))] | sort_by(.key) | last | .key')
+          echo "Extracting NYC from $build"
+          ./pmtiles extract "https://build.protomaps.com/$build" "$name" \
+            --bbox=-74.2591,40.4774,-73.7004,40.9176
+          wrangler r2 object put "$TILES_BUCKET/$name" --file "$name" --remote
+
+      # TEMPORARY, one time: copy the locally built UWS files into the bucket.
+      - name: Copy the first map files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TILES_URL: ${{ steps.bucket.outputs.url }}
+        run: |
+          for name in risk blockstats curb; do
+            if curl -fsSI "$TILES_URL/$name-v1.pmtiles" > /dev/null; then
+              echo "$name-v1.pmtiles is already there"
+              continue
+            fi
+            if ! gh release download map-seed -R "$GITHUB_REPOSITORY" -p "$name.pmtiles"; then
+              echo "::warning::$name-v1.pmtiles isn't in the bucket yet; the site shows no $name data"
+              continue
+            fi
+            wrangler r2 object put "$TILES_BUCKET/$name-v1.pmtiles" --file "$name.pmtiles" --remote
+          done
+
+      - name: Check the map files are readable from the site
+        env:
+          SITE_HOST: ${{ steps.pages.outputs.host }}
+          TILES_URL: ${{ steps.bucket.outputs.url }}
+        run: |
+          # A new public address can take a minute to start answering.
+          curl -fsS --retry 10 --retry-delay 10 --retry-all-errors -D headers.txt -o /dev/null \
+            -H "Origin: https://$SITE_HOST" -H "Range: bytes=0-6" "$TILES_URL/basemap-v4.pmtiles"
+          cat headers.txt
+          grep -q "^HTTP/[0-9.]* 206" headers.txt
+          grep -iq "^access-control-allow-origin: https://$SITE_HOST" headers.txt
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: web-dist
+          path: dist
+
+      - name: Deploy the site
+        run: |
+          wrangler pages deploy dist --project-name "$PAGES_PROJECT" --branch "$GITHUB_REF_NAME"
