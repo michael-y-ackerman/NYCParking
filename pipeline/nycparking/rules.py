@@ -25,7 +25,8 @@ How it works:
 5. Where a curb has no street-cleaning sign, its FY2026 street-cleaning tickets stand in
    (source 'tickets'): weekday hours with many cleaning tickets.
 6. The tickets check the signs: the share of cleaning tickets inside the cleaning
-   windows, and of meter tickets inside meter hours, sets rule_conf.
+   windows, and of meter tickets inside meter hours, sets rule_conf. School-day rules
+   don't count on days schools are closed (school_calendar.py).
 """
 
 import argparse
@@ -37,7 +38,7 @@ import duckdb
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from nycparking import config, schema
+from nycparking import config, schema, school_calendar
 from nycparking.blockfaces import display_name
 
 SIGNS_DATASET = "nfid-uabd"  # Parking Regulation Locations and Signs
@@ -167,8 +168,7 @@ class Rule:
     windows: tuple[tuple[int, int, int], ...]
     limit_min: int | None = None  # meters and time limits
     months: tuple[int, ...] | None = None  # None = all year
-    # Only on school days (stored as Monday-Friday). TODO(follow-up): apply the DOE school
-    # calendar; summer and school holidays are counted as school days for now.
+    # Only on school days (stored as Monday-Friday; school_calendar.school_day says which).
     school_days: bool = False
     # The sign says TOW-AWAY ZONE. TODO(follow-up): only 2 of Manhattan's 76k signs do, so
     # W25's tow-away flag needs another source.
@@ -633,14 +633,14 @@ def meter_rules(con: duckdb.DuckDBPyConnection, have: set[str]) -> list[CurbRule
 
 
 def _windows_table(con: duckdb.DuckDBPyConnection, rules: list[CurbRule]) -> None:
-    """Temp table win(blockface_id, kind, weekday, start_min, end_min, months, source)."""
+    """Temp table win: one row per rule window, with what limits the days it applies."""
     columns = {
         "blockface_id": "VARCHAR", "kind": "VARCHAR", "weekday": "SMALLINT",
         "start_min": "SMALLINT", "end_min": "SMALLINT", "months": "SMALLINT[]",
-        "source": "VARCHAR",
+        "source": "VARCHAR", "school_days": "BOOLEAN",
     }  # fmt: skip
     values = [
-        (cr.blockface_id, cr.rule.kind, d, s, e, cr.rule.months, cr.source)
+        (cr.blockface_id, cr.rule.kind, d, s, e, cr.rule.months, cr.source, cr.rule.school_days)
         for cr in rules
         for d, s, e in cr.rule.windows
     ]
@@ -648,18 +648,20 @@ def _windows_table(con: duckdb.DuckDBPyConnection, rules: list[CurbRule]) -> Non
 
 
 def load_tickets(con: duckdb.DuckDBPyConnection, year: int = CHECK_YEAR) -> bool:
-    """Temp table tickets(blockface_id, code, weekday, minute, month) for one year."""
+    """Temp tables for one year: tickets (blockface_id, code, day, weekday, minute, month)
+    and school_off (day), the ticket days when school-day rules aren't in force."""
     tickets = TICKETS_DIR / f"fy={year}" / "tickets.parquet"
     matches = MATCHES_DIR / f"fy={year}" / "matches.parquet"
     if not (tickets.exists() and matches.exists()):
         con.sql(
             "create or replace temp table tickets (blockface_id varchar, code smallint, "
-            "weekday smallint, minute smallint, month smallint)"
+            "day date, weekday smallint, minute smallint, month smallint)"
         )
+        _table(con, "school_off", [], {"day": "DATE"})
         return False
     con.sql(f"""
         create or replace temp table tickets as
-        select m.blockface_id, t.violation_code as code,
+        select m.blockface_id, t.violation_code as code, t.issued_at::date as day,
                (isodow(t.issued_at) - 1)::smallint as weekday,
                (hour(t.issued_at) * 60 + minute(t.issued_at))::smallint as minute,
                month(t.issued_at)::smallint as month
@@ -668,6 +670,9 @@ def load_tickets(con: duckdb.DuckDBPyConnection, year: int = CHECK_YEAR) -> bool
             using (summons_number)
         where m.blockface_id in (select blockface_id from bf)
     """)
+    days = con.sql("select distinct day from tickets order by 1").fetchall()
+    off = [{"day": d} for (d,) in days if not school_calendar.school_day(d)]
+    _table(con, "school_off", off, {"day": "DATE"})
     return True
 
 
@@ -715,6 +720,7 @@ def ticket_checks(con: duckdb.DuckDBPyConnection) -> dict[str, dict[str, tuple[i
                          and w.weekday = t.weekday
                          and t.minute between w.start_min and w.end_min
                          and (w.months is null or list_contains(w.months, t.month))
+                         and not (w.school_days and t.day in (select day from school_off))
                    )) as inside
             from tickets t where t.code in {tuple(codes) + (-1,)}
             group by 1
