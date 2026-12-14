@@ -1,0 +1,1 @@
+export { LegendControl } from "./control";
