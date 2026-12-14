@@ -51,10 +51,20 @@ jobs:
           import datetime as dt, json, os
           from nycparking import config, fetch
           given = os.environ.get("YEARS", "").split()
-          years = [int(y) for y in given] if given else fetch.open_years(dt.date.today())
-          unknown = [y for y in years if y not in config.TICKET_DATASETS]
-          if unknown:
-              raise SystemExit(f"Unknown fiscal years {unknown}. Add the dataset to config.py.")
+          if given:
+              # Typed years are checked against the city's catalog, not the list in
+              # config.py, so a new year needs no code change.
+              fetch.refresh_datasets()
+              years = [int(y) for y in given]
+              unknown = [y for y in years if y not in config.TICKET_DATASETS]
+              if unknown:
+                  raise SystemExit(
+                      f"No ticket dataset for fiscal years {unknown} in the NYC Open Data "
+                      f"catalog. Listed: {sorted(config.TICKET_DATASETS)}"
+                  )
+          else:
+              # May include a year with no dataset, so that only that year's job fails.
+              years = fetch.open_years(dt.date.today())
           print("Years:", years)
           with open(os.environ["GITHUB_OUTPUT"], "a") as out:
               out.write(f"years={json.dumps(years)}\n")
