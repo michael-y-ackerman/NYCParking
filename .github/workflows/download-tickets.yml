@@ -90,6 +90,9 @@ jobs:
       RCLONE_CONFIG_R2_TYPE: s3
       RCLONE_CONFIG_R2_PROVIDER: Cloudflare
       RCLONE_CONFIG_R2_ENV_AUTH: "false"
+      # Without this, rclone tries to create the bucket before uploading, and a token
+      # limited to one bucket's objects gets 403 AccessDenied.
+      RCLONE_CONFIG_R2_NO_CHECK_BUCKET: "true"
       RCLONE_CONFIG_R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
       RCLONE_CONFIG_R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       RCLONE_CONFIG_R2_ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
@@ -112,7 +115,11 @@ jobs:
             exit 1
           fi
           rclone lsf "r2:$R2_BUCKET" > /dev/null
-          echo "R2 bucket reachable"
+          # Listing only proves read access, so also write and delete a small file.
+          probe="r2:$R2_BUCKET/raw/.write-check-fy$FY"
+          echo ok | rclone rcat "$probe"
+          rclone deletefile "$probe"
+          echo "R2 bucket readable and writable"
 
       - name: Install the pipeline
         working-directory: pipeline

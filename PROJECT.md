@@ -309,6 +309,7 @@ Deferred questions and checks to come back to. Each one says why it matters and 
 #### Hosting and citywide (H1, H2, C4)
 
 - [ ] **First weekly download, once the repo is public, downloads FY2026 and FY2027 citywide in full** (neither is in R2 yet). About 21M rows, ~2.5 h of job time. Expected. Before that, check the workflow by running it by hand (Actions → "Download parking tickets (citywide)" → Run workflow) with one small finished year. (C1)
+- [ ] **Rerun the FY2016 download (C1).** The first run downloaded 10.6M rows but the R2 upload got 403 AccessDenied on `CreateBucket`. Fixed in `download-tickets.yml` (`NO_CHECK_BUCKET`, plus a write check before downloading). *To settle:* commit, push and run it for 2016. If the write check fails, the R2 token is read-only: make one with *Object Read & Write*.
 - [ ] **H2's workflow: use `actions/checkout@v5` and `actions/setup-python@v6`** (Node 20 is deprecated; C1 and H1 already do). (C1)
 - [ ] **H2 must keep `blockstats` and `curb` up to date too, and upload under the names in `web/src/tiles.ts`** (`risk-v1`, `blockstats-v1`, `curb-v1` in `nycparking-tiles`). H1 uploaded the current UWS files once by hand; until H2 runs they don't change. H2's workflow must run `rules` then `curb`. (H1)
 - [ ] **The map bucket's CORS allows only localhost ports 5173-5175 and 4173.** A dev server on another port shows a blank map. *To settle:* widen it in `ci-deploy.yml` if that happens. (H1)
