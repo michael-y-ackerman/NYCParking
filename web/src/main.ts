@@ -3,6 +3,7 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import { Protocol } from "pmtiles";
 import { basemapLayers } from "./layers/basemap";
+import { addNycMask } from "./layers/nycMask";
 import { addRiskLayer, chooseRiskData, setRiskStay } from "./layers/riskLayer";
 import { addZoomHint } from "./layers/zoomHint";
 import "./style.css";
@@ -26,8 +27,8 @@ const linked = readView(window.location.search);
 /** How far in a linked spot opens, close enough to tell the two curbs apart. */
 const SPOT_ZOOM = 17;
 
-// The five boroughs' outer edges; users can't pan or zoom out past these.
-// Parts of New Jersey still show across the Hudson. Hiding them needs a mask (post-MVP).
+// The five boroughs' outer edges; users can't pan or zoom out past these. New Jersey and
+// the rest still show inside this box, faded by the NYC mask (layers/nycMask.ts).
 const NYC_BOUNDS: [[number, number], [number, number]] = [
   [-74.2591, 40.4774],
   [-73.7004, 40.9176],
@@ -85,6 +86,8 @@ if (linked.start !== "now" || linked.stay !== undefined) {
 // Risk colors for the whole chosen stay (start hour in NYC time + length); recolor when the
 // choice changes.
 map.on("load", () => {
+  // Fade everything outside the city, above the basemap and under the risk lines.
+  addNycMask(map);
   const { startHour, stayHours } = time.getSelection();
   addRiskLayer(map, startHour, riskData, stayHours);
   time.onChange((sel) => setRiskStay(map, sel.startHour, sel.stayHours));

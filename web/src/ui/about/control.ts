@@ -15,6 +15,7 @@ import {
   PRIVACY_HEADING,
   type Link,
 } from "./content";
+import { APP_NAME, brandMarkSvg, TAGLINE } from "../brand";
 import { dismissNotice, shouldShowNotice } from "./notice";
 import "./about.css";
 
@@ -48,6 +49,11 @@ class AboutDialog {
     const body = el("div", "about-body");
     const title = el("h2", "about-title", ABOUT_TITLE);
     title.id = "about-title";
+    const brand = el("div", "about-brand");
+    brand.insertAdjacentHTML("afterbegin", brandMarkSvg(48));
+    const names = el("div", "");
+    names.append(title, el("p", "about-tagline", TAGLINE));
+    brand.append(names);
 
     const credits = el("ul", "about-credits");
     for (const c of CREDITS) {
@@ -62,7 +68,7 @@ class AboutDialog {
     close.addEventListener("click", () => dialog.close());
 
     body.append(
-      title,
+      brand,
       el("h3", "", DISCLAIMER_HEADING),
       ...DISCLAIMER.map((p) => el("p", "", p)),
       el("h3", "", CREDITS_HEADING),
@@ -90,8 +96,15 @@ class AboutButton implements IControl {
 
   constructor(dialog: AboutDialog) {
     this.root = el("div", "maplibregl-ctrl about-ctrl");
-    const button = el("button", "about-button", "About");
+    // The app's mark and name, which open About (W31). Named "About Curbcast"; on phones
+    // only the mark shows.
+    const button = el("button", "about-button");
     button.type = "button";
+    button.insertAdjacentHTML("afterbegin", brandMarkSvg(28));
+    button.append(
+      el("span", "about-button-sr", "About "),
+      el("span", "about-wordmark", APP_NAME),
+    );
     button.setAttribute("aria-haspopup", "dialog");
     button.addEventListener("click", () => dialog.open());
     this.root.append(button);

@@ -8,6 +8,7 @@ import {
   type SearchResult,
 } from "./geosearch";
 import { isInside, locateUser, LocateError, type Bounds } from "./locate";
+import { ACCENT } from "../tokens";
 import "./search.css";
 
 export interface PickedPlace {
@@ -92,7 +93,7 @@ export class SearchControl implements IControl {
     form.append(this.input, this.locateButton);
     this.root.append(form, this.list, this.status);
 
-    this.marker = new Marker({ color: "#1f5fbf" });
+    this.marker = new Marker({ color: ACCENT });
 
     this.input.addEventListener("input", () => this.onInput());
     this.input.addEventListener("keydown", (e) => this.onKeyDown(e));

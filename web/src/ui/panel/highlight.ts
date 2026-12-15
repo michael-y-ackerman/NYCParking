@@ -3,6 +3,7 @@
 
 import type { LineLayerSpecification, Map as MapLibreMap } from "maplibre-gl";
 import { RISK_LAYER_ID } from "../../layers/riskLayer";
+import { ACCENT } from "../tokens";
 
 export const HIGHLIGHT_LAYER_ID = "spot-highlight";
 
@@ -24,7 +25,7 @@ export function setHighlight(map: MapLibreMap, id: string | null): void {
       filter: filterFor(NO_MATCH),
       layout: { "line-cap": "round", "line-join": "round" },
       paint: {
-        "line-color": "#1f5fbf",
+        "line-color": ACCENT,
         "line-width": [
           "interpolate",
           ["exponential", 1.6],

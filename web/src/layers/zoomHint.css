@@ -5,20 +5,22 @@
   transform: translate(-50%, -50%);
   z-index: 1;
   max-width: calc(100% - 32px);
-  padding: 10px 16px;
+  min-height: var(--tap);
+  padding: 0 var(--space-5);
   border: 0;
-  border-radius: 999px;
-  background: rgba(26, 26, 26, 0.85);
-  color: #fff;
+  border-radius: var(--radius-pill);
+  background: rgb(23 32 44 / 88%);
+  color: var(--on-ink);
   font: inherit;
-  font-size: 15px;
+  font-size: var(--text-md);
+  font-weight: 600;
   cursor: pointer;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+  box-shadow: var(--shadow-2);
 }
 
 .zoom-hint:hover,
 .zoom-hint:focus-visible {
-  background: #1a1a1a;
+  background: var(--ink);
 }
 
 .zoom-hint[hidden] {

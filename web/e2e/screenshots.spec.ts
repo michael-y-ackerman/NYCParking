@@ -33,6 +33,22 @@ test("@screenshots app states", async ({ page }, info) => {
   await page.waitForLoadState("networkidle");
   await shot("4-later-panel");
 
+  // The detail under "More about this spot" (W31), scrolled into view.
+  await panel.getByText("More about this spot").click();
+  await panel.locator(".spot-week").scrollIntoViewIfNeeded();
+  await shot("4b-more");
+  await panel.getByText("More about this spot").click();
+
+  // Phones: the sheet's peek and full sizes (W31).
+  const grab = panel.getByRole("button", { name: "Resize the panel" });
+  if (await grab.isVisible()) {
+    await grab.click(); // half -> full
+    await shot("4c-sheet-full");
+    await grab.click(); // full -> peek
+    await shot("4d-sheet-peek");
+    await grab.click(); // peek -> half
+  }
+
   await page.getByRole("button", { name: "About" }).click();
   await expect(page.getByRole("dialog")).toBeVisible();
   await shot("5-about");
@@ -43,6 +59,25 @@ test("@screenshots app states", async ({ page }, info) => {
   await expect(page.locator(".nearby-pin").first()).toBeVisible();
   await page.waitForLoadState("networkidle");
   await shot("6-nearby");
+});
+
+test("@screenshots curb icons and the NYC mask (W31)", async ({
+  page,
+}, info) => {
+  await mockGeoSearch(page);
+  // Zoomed in on W 79th St, where the curb icons show; then out, across the Hudson.
+  await page.goto("/?spot=40.7835,-73.9790");
+  await expect(page.locator("canvas.maplibregl-canvas")).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  const shot = (name: string) =>
+    page.screenshot({
+      path: `e2e/screenshots/${info.project.name}-${name}.png`,
+    });
+  await shot("8-curb-icons");
+  await page.locator(".maplibregl-canvas").focus();
+  for (let i = 0; i < 4; i++) await page.keyboard.press("-");
+  await page.waitForLoadState("networkidle");
+  await shot("9-mask");
 });
 
 test("@screenshots my car (W29)", async ({ page }, info) => {

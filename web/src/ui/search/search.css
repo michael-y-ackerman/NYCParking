@@ -5,63 +5,66 @@
   position: relative;
   z-index: 1;
   width: min(360px, calc(100vw - 20px));
-  font-size: 15px;
+  font-size: var(--text-md);
 }
 
 /* On phones, leave room on the right for the About button (top-right), so it doesn't
    cover the "use my location" button. */
 @media (max-width: 640px) {
   .search-ctrl {
-    width: calc(100vw - 104px);
+    width: calc(100vw - 76px);
   }
 }
 
 .search-form {
   display: flex;
-  background: #fff;
-  border-radius: 8px;
-  box-shadow: 0 1px 4px rgb(0 0 0 / 25%);
+  min-height: var(--tap);
+  background: var(--surface);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-1);
   overflow: hidden;
 }
 
 .search-input {
   flex: 1;
   min-width: 0;
-  padding: 10px 12px;
+  padding: 0 var(--space-3);
   border: 0;
   font: inherit;
   color: inherit;
   background: transparent;
 }
 
+.search-input::placeholder {
+  color: var(--ink-3);
+}
+
 .search-input:focus-visible {
-  outline: 2px solid #1f5fbf;
   outline-offset: -2px;
 }
 
 .search-locate {
   display: grid;
   place-items: center;
-  width: 44px;
+  width: var(--tap);
   padding: 0;
   border: 0;
-  border-left: 1px solid #e3e3e3;
+  border-left: 1px solid var(--line);
   background: transparent;
-  color: #1f5fbf;
+  color: var(--accent);
   cursor: pointer;
 }
 
 .search-locate:hover {
-  background: #f2f5fa;
+  background: var(--surface-2);
 }
 
 .search-locate:disabled {
-  color: #9aa7bb;
+  color: var(--ink-3);
   cursor: progress;
 }
 
 .search-locate:focus-visible {
-  outline: 2px solid #1f5fbf;
   outline-offset: -2px;
 }
 
@@ -75,34 +78,34 @@
 }
 
 .search-results {
-  margin: 4px 0 0;
-  padding: 4px 0;
+  margin: var(--space-1) 0 0;
+  padding: var(--space-1) 0;
   list-style: none;
   max-height: 50vh;
   overflow-y: auto;
-  background: #fff;
-  border-radius: 8px;
-  box-shadow: 0 1px 4px rgb(0 0 0 / 25%);
+  background: var(--surface);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-2);
 }
 
 .search-result {
-  padding: 8px 12px;
+  padding: var(--space-2) var(--space-3);
   cursor: pointer;
 }
 
 .search-result:hover,
 .search-result[aria-selected="true"] {
-  background: #eaf0fa;
+  background: var(--surface-2);
 }
 
 .search-status {
-  margin-top: 4px;
-  padding: 8px 12px;
-  background: #fff;
-  border-radius: 8px;
-  box-shadow: 0 1px 4px rgb(0 0 0 / 25%);
-  font-size: 14px;
-  color: #444;
+  margin-top: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  background: var(--surface);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-2);
+  font-size: var(--text-sm);
+  color: var(--ink-2);
 }
 
 /* The [hidden] attribute must win over the display rules above. */

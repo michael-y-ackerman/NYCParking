@@ -160,7 +160,7 @@ export class MyCar implements IControl {
     status.setAttribute("role", "status");
     share.addEventListener("click", async () => {
       const url = this.shareUrl();
-      const result = await shareLink(url, "Parking ticket risk");
+      const result = await shareLink(url, "Curbcast: ticket risk here");
       if (result === "copied") status.textContent = "Link copied";
       else if (result === "failed") window.prompt("Copy this link:", url);
     });
@@ -181,8 +181,12 @@ export class MyCar implements IControl {
     const risk = riskBetween(car.hourly, parkedAt, now);
     const ahead = nextRiskyHour(car.hourly, now);
 
-    const label = el("div", "mycar-label", "Your car");
-    const title = el("div", "mycar-title", car.title);
+    // "YOUR CAR  W 79th St": one line, so the card stays small on phones (W31).
+    const head = el("div", "mycar-head");
+    head.append(
+      el("span", "mycar-label", "Your car"),
+      el("span", "mycar-title", car.title),
+    );
     const since =
       minutes < 1
         ? `Parked just now, at ${formatClockTime(parkedAt)}`
@@ -223,7 +227,7 @@ export class MyCar implements IControl {
     moved.addEventListener("click", () => this.clear());
     buttons.append(moved);
 
-    this.root.replaceChildren(label, title, meta, riskLine, aheadLine, buttons);
+    this.root.replaceChildren(head, meta, riskLine, aheadLine, buttons);
   }
 }
 

@@ -34,6 +34,7 @@ import {
   type RiskFeature,
   type WalkMinutes,
 } from "./rank";
+import { INK } from "../tokens";
 import "./nearby.css";
 
 export const NEARBY_LAYER_ID = "nearby-spots";
@@ -405,7 +406,7 @@ function setNearbyHighlight(map: MapLibreMap, ids: string[]): void {
       filter: ["in", ["get", "id"], ["literal", []]],
       layout: { "line-cap": "round", "line-join": "round" },
       paint: {
-        "line-color": "#222222",
+        "line-color": INK,
         "line-opacity": 0.6,
         "line-width": [
           "interpolate",
