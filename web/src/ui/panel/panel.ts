@@ -25,11 +25,7 @@ import { riskCoverage } from "../../layers/coverage";
 import { addCurbLayer } from "../../layers/curbLayer";
 import { RISK_LAYER_ID } from "../../layers/riskLayer";
 import { longStayNote } from "../legend/scale";
-import {
-  hourOfWeek,
-  stayRisk,
-  type BlockFaceProps,
-} from "../../risk";
+import { hourOfWeek, stayRisk, type BlockFaceProps } from "../../risk";
 import { riskChartSvg } from "./chart";
 import { curbLoading, curbSection, findCurb } from "./curb";
 import {
