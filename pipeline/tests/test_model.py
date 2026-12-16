@@ -212,6 +212,24 @@ def test_load_reads_a_june_day_from_both_years(tmp_path, monkeypatch):
     assert loaded([2026]) == (1, 0)
 
 
+def test_mistyped_future_dates_add_no_days(tmp_path, monkeypatch):
+    for name, path in (
+        ("TICKETS_DIR", "tickets"),
+        ("MATCHES_DIR", "matches"),
+        ("BLOCKFACES_PARQUET", "blockfaces.parquet"),
+    ):
+        monkeypatch.setattr(model, name, tmp_path / path)
+    tickets = [(f"{d}-{i}", datetime(2025, 7, d, 9, i)) for d in (1, 2, 3) for i in range(20)]
+    _write_year(tmp_path, 2026, [*tickets, ("typo", datetime(2026, 5, 3, 9))])
+    con = duckdb.connect()
+    con.sql("install spatial; load spatial")
+    con.sql(f"""copy (select 'a' as blockface_id, 1 as boro, 1 as street_code, 20 as precinct,
+        'S' as street, 'A' as from_street, 'B' as to_street, 'N' as side,
+        st_point(0, 0) as geometry) to '{model.BLOCKFACES_PARQUET.as_posix()}' (format parquet)""")
+    model.load(con, [2026])
+    assert con.sql("select count(*), max(day)::varchar from days").fetchall() == [(3, "2025-07-03")]
+
+
 def _all_tk(con, rows) -> None:
     con.sql("create table all_tk (issued_at timestamp, violation_code smallint)")
     con.executemany("insert into all_tk values (?, ?)", rows)

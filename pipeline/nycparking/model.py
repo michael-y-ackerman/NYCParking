@@ -140,17 +140,27 @@ def load(con: duckdb.DuckDBPyConnection, years: list[int]) -> None:
         """
     )
     # A fiscal year covers July 1 to June 30. The current year's dataset is still growing,
-    # so it covers up to its newest ticket. A year's file also holds late-June tickets
+    # so it covers up to its newest real day: the last one with at least GAP_SHARE of the
+    # busiest day's tickets. (A few tickets a year have a mistyped date months ahead. Counting
+    # up to those would add months without tickets and make every block look safer.) A
+    # year's file also holds late-June tickets
     # from before its July 1 (schema, contract 1). Those days belong to the year before:
     # they count if that year is loaded, with the tickets from both files. If only that
     # year is loaded, its last days of June are nearly empty and drop_days calls them a gap.
     con.sql(
-        """
+        f"""
         create or replace table days as
-        with span as (
-            select fiscal_year as fy,
-                   least(make_date(fiscal_year, 6, 30), max(issued_at)::date) as last_day
-            from all_tk group by 1
+        with per_day as (
+            select fiscal_year as fy, issued_at::date as day, count(*) as n
+            from all_tk group by all
+        ),
+        span as (
+            select fy, least(make_date(fy, 6, 30), max(day)) as last_day
+            from (
+                select * from per_day
+                qualify n >= {GAP_SHARE} * max(n) over (partition by fy)
+            )
+            group by 1
         )
         select unnest(generate_series(make_date(fy - 1, 7, 1), last_day, interval 1 day))::date
             as day

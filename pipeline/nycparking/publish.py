@@ -28,7 +28,9 @@ MAP_FILES = {
 }
 MIN_CURBS = 150_000  # citywide there are about 183,000
 BOROUGHS = ("1", "2", "3", "4", "5")
-MIN_CONFIDENT = 0.02  # share of each borough's curbs with medium or high confidence
+# Share of each borough's curbs with medium or high confidence. Low on purpose: Staten
+# Island, which gets few tickets, had 1.7% in the first citywide build (Manhattan 70%).
+MIN_CONFIDENT = 0.005
 # Against the live build: a number may fall to this share of it, and the average risk may
 # move by this factor either way.
 MIN_SHARE_OF_LIVE = 0.9
