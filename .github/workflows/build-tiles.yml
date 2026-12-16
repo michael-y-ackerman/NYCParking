@@ -1,0 +1,168 @@
+name: Build map files (citywide)
+
+# Turns the raw tickets in R2 into the map files the site reads: risk, blockstats and curb.
+#
+# 1. build: reads the raw tickets from the private bucket, runs every pipeline stage for
+#    the whole city, and uploads the result to staging/ in the public map bucket.
+# 2. publish: checks the staged build (nycparking.publish: is it the whole city, does it
+#    look like the live one?), keeps a copy of the live files in previous/, and replaces
+#    them. If the check fails the live files stay as they are and GitHub emails the owner.
+#
+# Runs after each ticket download (weekly), when pipeline code changes on `main`, and by
+# hand. On another branch only if the newest commit's message says so:
+#   [build-tiles]    build into staging/ without touching the live files
+#   [publish-tiles]  publish what is in staging/ now, without building again
+# To look at staged files: set VITE_RISK_TILES_URL etc. to <bucket>/staging/risk-v1.pmtiles.
+# To undo a publish: copy previous/<name> back over <name> in the bucket.
+
+on:
+  workflow_run:
+    workflows: ["Download parking tickets (citywide)"]
+    types: [completed]
+    branches: [main]
+  push:
+    paths:
+      - "pipeline/nycparking/**"
+      - "pipeline/pyproject.toml"
+      - ".github/workflows/build-tiles.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-tiles
+  cancel-in-progress: false
+
+env:
+  TILES_BUCKET: nycparking-tiles
+  # Also in web/src/tiles.ts, with the same versioned names.
+  TILES_URL: https://pub-f205fc966fde400b9322522370a37ae7.r2.dev
+  # The newest years in R2 the model uses. Older ones count for very little (model.py's
+  # HALF_LIFE_YEARS).
+  MODEL_YEARS: 6
+
+jobs:
+  build:
+    if: >-
+      (github.event_name == 'push' && (
+        (github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[publish-tiles]'))
+        || contains(github.event.head_commit.message, '[build-tiles]')))
+      || github.event_name == 'workflow_dispatch'
+      || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    defaults:
+      run:
+        working-directory: pipeline
+    env:
+      NYCPARKING_DATA_DIR: ${{ github.workspace }}/data
+      SOCRATA_APP_TOKEN: ${{ secrets.SOCRATA_APP_TOKEN }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: Install the tools
+        run: |
+          pip install -e .
+          npm install -g wrangler@4
+          curl -fsSL https://rclone.org/install.sh | sudo bash
+
+      - name: Get the raw tickets from R2
+        env:
+          RCLONE_CONFIG_R2_TYPE: s3
+          RCLONE_CONFIG_R2_PROVIDER: Cloudflare
+          RCLONE_CONFIG_R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          RCLONE_CONFIG_R2_ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: |
+          years=$(rclone lsf "r2:$R2_BUCKET/raw/" --dirs-only | sed -n 's|^fy=\([0-9]*\)/$|\1|p' | sort -n | tail -n "$MODEL_YEARS")
+          if [ -z "$years" ]; then echo "No raw tickets in R2"; exit 1; fi
+          for fy in $years; do
+            rclone copyto "r2:$R2_BUCKET/raw/fy=$fy/tickets.parquet" "$NYCPARKING_DATA_DIR/raw/fy=$fy/tickets.parquet"
+          done
+          ls -la "$NYCPARKING_DATA_DIR"/raw/*
+          free -h; df -h /
+
+      # `time -v` prints each stage's peak memory ("Maximum resident set size").
+      - name: Clean the tickets
+        run: /usr/bin/time -v python -m nycparking.clean
+      - name: Build the block-faces
+        run: /usr/bin/time -v python -m nycparking.blockfaces
+      - name: Match tickets to block-faces
+        run: /usr/bin/time -v python -m nycparking.match
+      - name: Parking rules from signs and meters
+        run: /usr/bin/time -v python -m nycparking.rules
+      - name: Curb map file
+        run: /usr/bin/time -v python -m nycparking.curb
+      - name: Risk model
+        run: /usr/bin/time -v python -m nycparking.model
+      - name: Block stats map file
+        run: /usr/bin/time -v python -m nycparking.blockstats
+      - name: Risk map file
+        run: /usr/bin/time -v python -m nycparking.tiles
+      - name: Describe the build
+        run: |
+          python -m nycparking.publish summary
+          ls -la "$NYCPARKING_DATA_DIR/tiles"; df -h /
+
+      - name: Upload to staging/
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+        run: |
+          put() { wrangler r2 object put "$TILES_BUCKET/staging/$2" --file "$NYCPARKING_DATA_DIR/tiles/$1" --remote; }
+          put risk.pmtiles risk-v1.pmtiles
+          put blockstats.pmtiles blockstats-v1.pmtiles
+          put curb.pmtiles curb-v1.pmtiles
+          put build.json build.json
+
+  publish:
+    needs: build
+    if: >-
+      !cancelled() && (
+        (needs.build.result == 'success' && github.ref == 'refs/heads/main')
+        || (needs.build.result == 'skipped' && github.event_name == 'push'
+            && contains(github.event.head_commit.message, '[publish-tiles]')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: pip install -e pipeline && npm install -g wrangler@4
+
+      - name: Get the staged and the live files
+        run: |
+          mkdir new live
+          for name in risk-v1.pmtiles blockstats-v1.pmtiles curb-v1.pmtiles build.json; do
+            curl -fsS --retry 5 --retry-all-errors "$TILES_URL/staging/$name" -o "new/$name"
+            # Only a 404 means "nothing live yet"; any other failure stops here.
+            code=$(curl -sS --retry 5 -w '%{http_code}' "$TILES_URL/$name" -o "live/$name")
+            if [ "$code" = 404 ]; then rm "live/$name"; elif [ "$code" != 200 ]; then echo "$name: HTTP $code"; exit 1; fi
+          done
+          ls -la new live
+
+      - name: Check the new build
+        run: python -m nycparking.publish check new/build.json live/build.json
+
+      - name: Keep the live files in previous/, then replace them
+        run: |
+          for file in live/*; do
+            wrangler r2 object put "$TILES_BUCKET/previous/$(basename "$file")" --file "$file" --remote
+          done
+          for file in new/*; do
+            wrangler r2 object put "$TILES_BUCKET/$(basename "$file")" --file "$file" --remote
+          done

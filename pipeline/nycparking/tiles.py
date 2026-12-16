@@ -28,6 +28,7 @@ import argparse
 import gzip
 import json
 import math
+import os
 import random
 import struct
 import subprocess
@@ -200,6 +201,12 @@ def _to_lonlat(con: duckdb.DuckDBPyConnection, polygons: list) -> list:
 # ---------------------------------------------------------------------------
 
 
+def _as_me() -> list[str]:
+    """Run the container as this user on Linux, so its output files aren't owned by root
+    (add_metadata rewrites them). Docker Desktop on Windows does this by itself."""
+    return [f"--user={os.getuid()}:{os.getgid()}"] if hasattr(os, "getuid") else []
+
+
 def tippecanoe_command(
     input_path: Path,
     output_path: Path,
@@ -221,6 +228,7 @@ def tippecanoe_command(
         "docker",
         "run",
         "--rm",
+        *_as_me(),
         "-v",
         f"{input_path.parent}:/in:ro",
         "-v",

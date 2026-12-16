@@ -60,12 +60,16 @@ FAR_SIGN_FT = 250.0
 # ... and one whose street name matches no block-face may go to any curb of the same
 # side this close (DOT and LION sometimes name a street differently).
 NEARBY_SIGN_FT = 40.0
+# Grid for finding the curbs near a point (table bf_cells): without it, citywide, every
+# sign is compared with every curb. Any search radius up to FAR_SIGN_FT works.
+CELL_FT = 500.0
 # Ticket checks need this many tickets on a curb to say anything.
 MIN_CHECK_TICKETS = 10
 # Ticket fallback for cleaning windows: a weekday hour with this many cleaning tickets
 # and this share of the curb's cleaning tickets.
 FALLBACK_MIN_TICKETS = 10
 FALLBACK_MIN_SHARE = 0.15
+CALENDAR_BATCH = 500_000  # calendar rows held in Python at a time
 
 # Ticket violation codes for each check, and the rule kinds that make them legal to write.
 CHECKS: dict[str, tuple[tuple[int, ...], tuple[str, ...]]] = {
@@ -453,6 +457,32 @@ def load_blockfaces(con: duckdb.DuckDBPyConnection, source: str) -> None:
                              st_y(st_endpoint(g)) - st_y(st_startpoint(g)))) as bearing
         from bf
     """)
+    index_blockfaces(con)
+
+
+def index_blockfaces(con: duckdb.DuckDBPyConnection) -> None:
+    """Table bf_cells: every grid cell within FAR_SIGN_FT of a block-face's bounding box."""
+    con.sql(f"""
+        create or replace temp table bf_cells as
+        with x as (
+            select *, unnest(generate_series(
+                floor((st_xmin(g) - {FAR_SIGN_FT}) / {CELL_FT})::int,
+                floor((st_xmax(g) + {FAR_SIGN_FT}) / {CELL_FT})::int)) as cx
+            from bf
+        )
+        select *, unnest(generate_series(
+            floor((st_ymin(g) - {FAR_SIGN_FT}) / {CELL_FT})::int,
+            floor((st_ymax(g) + {FAR_SIGN_FT}) / {CELL_FT})::int)) as cy
+        from x
+    """)
+
+
+def in_cell(pt: str, b: str = "b") -> str:
+    """SQL join condition: point `pt` (EPSG:2263) is in the bf_cells row `b`'s cell."""
+    return (
+        f"({b}.cx = floor(st_x({pt}) / {CELL_FT})::int"
+        f" and {b}.cy = floor(st_y({pt}) / {CELL_FT})::int)"
+    )
 
 
 def load_signs(con: duckdb.DuckDBPyConnection, source: str) -> None:
@@ -467,10 +497,34 @@ def load_signs(con: duckdb.DuckDBPyConnection, source: str) -> None:
         select row_number() over () as sign_id, *,
                case when try_cast(sign_x_coord as double) > 0
                     then st_point(sign_x_coord::double, sign_y_coord::double) end as pt
-        from read_parquet({source})
+        from read_parquet({source}, union_by_name=true)
     """)
     _street_names(con, "raw_signs", ["on_street", "from_street", "to_street"])
-    # Only signs in the block-faces' area (with a margin).
+    # Only signs in the block-faces' area (with a margin). Signs without coordinates: those
+    # whose order has a sign in the area, or whose street, side and cross streets match a
+    # block-face. (Both worked out first: as conditions below they take hours citywide.)
+    con.sql(f"""
+        create or replace temp table near_orders as
+        with area as (select st_buffer(st_envelope_agg(g), {FAR_SIGN_FT}) as a from bf)
+        select distinct order_number from raw_signs, area
+        where pt is not null and st_intersects(pt, area.a)
+    """)
+    con.sql("""
+        create or replace temp table named_signs as
+        with ends as (
+            select street, side, from_street as a, to_street as b from bf
+            union
+            select street, side, to_street, from_street from bf
+        )
+        select distinct r.sign_id
+        from raw_signs r
+        join street_names n1 on n1.raw = r.on_street
+        join street_names n2 on n2.raw = r.from_street
+        join street_names n3 on n3.raw = r.to_street
+        join ends e on e.street = n1.disp and e.side = upper(trim(r.side_of_street))
+            and e.a = n2.disp and e.b = n3.disp
+        where r.pt is null
+    """)
     con.sql(f"""
         create or replace temp table s as
         with area as (select st_buffer(st_envelope_agg(g), {FAR_SIGN_FT}) as a from bf)
@@ -488,21 +542,16 @@ def load_signs(con: duckdb.DuckDBPyConnection, source: str) -> None:
         left join street_names n3 on n3.raw = r.to_street
         , area
         where (r.pt is not null and st_intersects(r.pt, area.a))
-           or (r.pt is null and r.order_number in (
-                 select order_number from raw_signs, area
-                 where pt is not null and st_intersects(pt, area.a)))
-           or (r.pt is null and exists (
-                 select 1 from bf
-                 where bf.street = n1.disp and bf.side = upper(trim(r.side_of_street))
-                 and ((bf.from_street = n2.disp and bf.to_street = n3.disp)
-                   or (bf.from_street = n3.disp and bf.to_street = n2.disp))))
+           or (r.pt is null and r.order_number in (select order_number from near_orders))
+           or r.sign_id in (select sign_id from named_signs)
     """)
     con.sql(f"""
         create or replace temp table sign_match as
         with by_street as (
             select s.sign_id, b.blockface_id, 'street_side' as method,
                    st_linelocatepoint(b.g, s.pt) as pos
-            from s join bf b on b.street = s.on_street and b.side = s.side
+            from s join bf_cells b on {in_cell("s.pt")}
+                and b.street = s.on_street and b.side = s.side
                 and st_dwithin(b.g, s.pt, {FAR_SIGN_FT})
             where st_dwithin(b.g, s.pt, {MAX_SIGN_FT})
                or st_linelocatepoint(b.g, s.pt) between 0.001 and 0.999
@@ -510,7 +559,8 @@ def load_signs(con: duckdb.DuckDBPyConnection, source: str) -> None:
         ), nearby as (
             select s.sign_id, b.blockface_id, 'nearby' as method,
                    st_linelocatepoint(b.g, s.pt) as pos
-            from s join bf b on b.side = s.side and st_dwithin(b.g, s.pt, {NEARBY_SIGN_FT})
+            from s join bf_cells b on {in_cell("s.pt")}
+                and b.side = s.side and st_dwithin(b.g, s.pt, {NEARBY_SIGN_FT})
             where s.sign_id not in (select sign_id from by_street)
               and s.on_street not in (select street from bf)
             qualify row_number() over (partition by s.sign_id order by st_distance(b.g, s.pt)) = 1
@@ -544,7 +594,7 @@ def load_meters(con: duckdb.DuckDBPyConnection, source: str) -> None:
     con.sql(f"""
         create or replace temp table raw_meters as
         select *, st_point(try_cast(x as double), try_cast(y as double)) as pt
-        from read_parquet({source})
+        from read_parquet({source}, union_by_name=true)
         where status = 'Active' and lower(facility) = 'on street' and try_cast(x as double) > 0
     """)
     _street_names(con, "raw_meters", ["on_street"])
@@ -552,7 +602,8 @@ def load_meters(con: duckdb.DuckDBPyConnection, source: str) -> None:
         create or replace temp table meters as
         select r.meter_number, r.meter_hours, b.blockface_id
         from raw_meters r join street_names n on n.raw = r.on_street
-        join bf b on b.street = n.disp and b.side = upper(trim(r.side_of_street))
+        join bf_cells b on {in_cell("r.pt")}
+            and b.street = n.disp and b.side = upper(trim(r.side_of_street))
             and st_dwithin(b.g, r.pt, {MAX_SIGN_FT})
         qualify row_number() over (partition by r.meter_number order by st_distance(b.g, r.pt)) = 1
     """)
@@ -603,7 +654,10 @@ def sign_rules(con: duckdb.DuckDBPyConnection) -> list[CurbRule]:
     texts: dict[tuple[str, Rule], str] = {}
     parsed: dict[str, Rule | None] = {}
     rows = con.sql(
-        "select blockface_id, pos, arrow, text from signs where blockface_id is not null"
+        "select blockface_id, pos, arrow, text from signs where blockface_id is not null "
+        # Signs with the same rule can read differently ("BUS STOP ..." and "NO STANDING
+        # ANYTIME"); the first text is kept, so the order must not change between runs.
+        "order by blockface_id, text, pos, arrow"
     ).fetchall()
     for bf_id, pos, arrow, text in rows:
         if text not in parsed:
@@ -786,6 +840,7 @@ def build(
 
 def _write_rules(con: duckdb.DuckDBPyConnection, rules: list[CurbRule], out_dir) -> None:
     rule_rows, cal_rows = [], []
+    _table(con, "cal", [], schema.RULE_CALENDAR_COLUMNS)
     for rule_id, cr in enumerate(rules, start=1):
         r = cr.rule
         rule_rows.append({
@@ -806,9 +861,25 @@ def _write_rules(con: duckdb.DuckDBPyConnection, rules: list[CurbRule], out_dir)
             cal_rows.append(
                 (cr.blockface_id, rule_id, r.kind, hour, minutes, cr.coverage, cr.source)
             )
+        # In batches: citywide this is tens of millions of rows, too many for Python.
+        if len(cal_rows) >= CALENDAR_BATCH:
+            _append_calendar(con, cal_rows)
+            cal_rows = []
+    _append_calendar(con, cal_rows)
     _write(con, rule_rows, schema.RULE_COLUMNS, out_dir / schema.RULES_FILE)
-    cal = [dict(zip(schema.RULE_CALENDAR_COLUMNS, row, strict=True)) for row in cal_rows]
-    _write(con, cal, schema.RULE_CALENDAR_COLUMNS, out_dir / schema.RULE_CALENDAR_FILE)
+    con.sql(f"copy cal to '{(out_dir / schema.RULE_CALENDAR_FILE).as_posix()}' (format parquet)")
+
+
+def _append_calendar(con: duckdb.DuckDBPyConnection, rows: list[tuple]) -> None:
+    """Add rows (in RULE_CALENDAR_COLUMNS order) to temp table cal."""
+    if not rows:
+        return
+    columns = schema.RULE_CALENDAR_COLUMNS
+    data = dict(zip(columns, map(list, zip(*rows, strict=True)), strict=True))
+    con.register("cal_rows", pa.table(data))
+    casts = ", ".join(f"{c}::{t}" for c, t in columns.items())
+    con.sql(f"insert into cal select {casts} from cal_rows")
+    con.unregister("cal_rows")
 
 
 def _write_confidence(con, rules: list[CurbRule], checks, out_dir) -> list[dict]:

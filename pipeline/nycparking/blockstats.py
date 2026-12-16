@@ -21,6 +21,7 @@ Per block-face, in plain words:
 import argparse
 import json
 import math
+from bisect import bisect_left
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -152,15 +153,20 @@ def _add_area(stats: dict[str, dict], curbs: dict[str, Curb]) -> None:
     by_precinct: dict[int | None, list[str]] = defaultdict(list)
     for bf_id, curb in curbs.items():
         by_precinct[curb.precinct].append(bf_id)
-    everyone = list(curbs)
+
+    def area_of(ids: Iterable[str]) -> tuple[list[float], float]:
+        rates = sorted(stats[a]["per_year"] for a in ids)
+        return rates, round(sum(rates) / len(rates), 1)
+
+    everyone = area_of(curbs)
+    areas = {
+        p: everyone if p is None or len(ids) < MIN_AREA_CURBS else area_of(ids)
+        for p, ids in by_precinct.items()
+    }
     for bf_id, curb in curbs.items():
-        area = by_precinct[curb.precinct]
-        if curb.precinct is None or len(area) < MIN_AREA_CURBS:
-            area = everyone
-        rates = [stats[a]["per_year"] for a in area]
-        mine = stats[bf_id]["per_year"]
-        fewer = sum(r < mine for r in rates)
-        stats[bf_id]["area_per_year"] = round(sum(rates) / len(rates), 1)
+        rates, average = areas[curb.precinct]
+        fewer = bisect_left(rates, stats[bf_id]["per_year"])
+        stats[bf_id]["area_per_year"] = average
         stats[bf_id]["rank"] = round(100 * fewer / (len(rates) - 1)) if len(rates) > 1 else 0
 
 

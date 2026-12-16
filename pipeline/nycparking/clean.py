@@ -14,6 +14,7 @@ What cleaning does:
   The city files most late-June tickets in the next year's dataset.
 - Drops such an early ticket if the previous year's raw file also has it, so a ticket
   is never in two years. (Clean a year again if you download the year before it later.)
+- Drops camera tickets (see CAMERA): the model is about agents on foot or in cars.
 - Normalizes county codes and street names; turns "0" codes into NULL.
 - Keeps one row per summons_number.
 """
@@ -25,6 +26,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import duckdb
+import pyarrow as pa
 
 from nycparking import config, schema
 
@@ -37,6 +39,12 @@ RENAMED: dict[str, tuple[str, ...]] = {
 # Tickets dated this many days before their file's fiscal year are kept. Most are from
 # the last week of June; much older dates are data-entry errors.
 EARLY_DAYS = 31
+
+# Camera tickets: agency V (DOT: speed, red light, bus lane) and M (MTA bus cameras), filed
+# without a precinct. 43% of FY2026 citywide. Decision in PROJECT.md: model only tickets
+# written by agents. A V or M ticket with a precinct is kept.
+CAMERA = """(coalesce(upper(trim(issuing_agency)) in ('V', 'M'), false)
+    and coalesce(try_cast(trim(violation_precinct) as integer), 0) = 0)"""
 
 # violation_county spellings seen across years -> borough code used in the contract.
 COUNTY_CODES: dict[str, str] = {
@@ -170,16 +178,18 @@ class CleanStats:
     duplicates: int
     clean_rows: int
     early: int  # kept rows dated before the fiscal year
+    camera: int = 0  # camera tickets, dropped first (the counts above leave them out)
 
     def __str__(self) -> str:
-        dropped = self.raw_rows - self.clean_rows
+        dropped = self.raw_rows - self.camera - self.clean_rows
         return (
             f"FY{self.fiscal_year}: {self.raw_rows:,} raw -> {self.clean_rows:,} clean "
             f"(dropped {dropped:,} = {dropped / max(self.raw_rows, 1):.2%}: "
             f"{self.bad_time:,} bad/missing time, {self.bad_date:,} bad/missing date, "
             f"{self.outside_fy:,} outside the fiscal year, "
             f"{self.in_previous_year:,} already in the previous year, "
-            f"{self.duplicates:,} duplicate or missing ticket IDs); "
+            f"{self.duplicates:,} duplicate or missing ticket IDs; "
+            f"plus {self.camera:,} camera tickets left out); "
             f"{self.early:,} kept from before July 1"
         )
 
@@ -255,8 +265,12 @@ def clean_file(
     """
     register_macros(con)
     src = f"read_parquet('{raw_file.as_posix()}', hive_partitioning=false)"
-    con.sql(f"create or replace temp view raw as select * from {src}")
-    raw_cols = {r[0] for r in con.sql("describe raw").fetchall()}
+    raw_cols = {r[0] for r in con.sql(f"describe select * from {src}").fetchall()}
+    located = {"issuing_agency", "violation_precinct"} <= raw_cols
+    con.sql(
+        f"create or replace temp view raw as "
+        f"select *, {CAMERA if located else 'false'} as camera from {src}"
+    )
     for needed in ("issue_date", "violation_time", "summons_number", "street_name"):
         if needed not in raw_cols:
             raise ValueError(f"{raw_file}: missing column {needed}")
@@ -264,10 +278,17 @@ def clean_file(
     # Street names: normalize each distinct spelling once, in Python.
     names = [r[0] for r in con.sql("select distinct street_name from raw").fetchall()]
     con.execute("create or replace temp table street_names (raw_name varchar, clean_name varchar)")
-    con.executemany(
-        "insert into street_names values (?, ?)",
-        [(n, normalize_street(n)) for n in names if n is not None],
+    names = [n for n in names if n is not None]
+    # Through Arrow: a citywide year has ~100K spellings, too slow to insert one by one.
+    arrow_names = pa.table(
+        {
+            "raw_name": pa.array(names, pa.string()),
+            "clean_name": pa.array([normalize_street(n) for n in names], pa.string()),
+        }
     )
+    con.register("arrow_names", arrow_names)
+    con.sql("insert into street_names select raw_name, clean_name from arrow_names")
+    con.unregister("arrow_names")
 
     # issue_date: ISO from the API ("2026-04-02T00:00:00.000"); also accept MM/DD/YYYY.
     con.sql(
@@ -280,6 +301,7 @@ def clean_file(
             ) as issue_day,
             parse_violation_time(violation_time) as violation_tod
         from raw
+        where not camera
         """
     )
     fy_start, fy_end = dt.date(fy - 1, 7, 1), dt.date(fy, 6, 30)
@@ -333,18 +355,20 @@ def clean_file(
         f"""select count(*), count(*) filter (where issued_at < date '{fy_start}')
             from read_parquet('{out_file.as_posix()}', hive_partitioning=false)"""
     ).fetchall()[0]
-    raw_rows, bad_time, bad_date, outside_fy, in_previous_year = counts
+    (camera,) = con.sql("select count(*) from raw where camera").fetchall()[0]
+    agent_rows, bad_time, bad_date, outside_fy, in_previous_year = counts
     dropped_before_ids = bad_time + bad_date + outside_fy + in_previous_year
     return CleanStats(
         fiscal_year=fy,
-        raw_rows=raw_rows,
+        raw_rows=agent_rows + camera,
         bad_time=bad_time,
         bad_date=bad_date,
         outside_fy=outside_fy,
         in_previous_year=in_previous_year,
-        duplicates=raw_rows - dropped_before_ids - clean_rows,
+        duplicates=agent_rows - dropped_before_ids - clean_rows,
         clean_rows=clean_rows,
         early=early,
+        camera=camera,
     )
 
 

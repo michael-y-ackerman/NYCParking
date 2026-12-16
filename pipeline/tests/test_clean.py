@@ -129,14 +129,18 @@ def test_clean_file(tmp_path, front_col):
         ),
         # duplicate ticket ID: one copy kept
         _raw_row(summons_number="1"),
+        # camera tickets (no precinct) are left out; a V ticket with a precinct isn't one
+        _raw_row(summons_number="6", issuing_agency="V", violation_precinct="0"),
+        _raw_row(summons_number="7", issuing_agency="M", violation_precinct=None),
+        _raw_row(summons_number="8", issuing_agency="V", violation_time="25P"),
     ]
     raw = _write_raw(tmp_path, rows, front_col)
     out = tmp_path / "out" / "tickets.parquet"
     con = duckdb.connect()
     stats = clean.clean_file(con, raw, out, 2026)
 
-    assert (stats.raw_rows, stats.clean_rows) == (6, 2)
-    assert (stats.bad_time, stats.bad_date, stats.outside_fy, stats.duplicates) == (1, 1, 1, 1)
+    assert (stats.raw_rows, stats.clean_rows, stats.camera) == (9, 2, 2)
+    assert (stats.bad_time, stats.bad_date, stats.outside_fy, stats.duplicates) == (2, 1, 1, 1)
 
     src = f"read_parquet('{out.as_posix()}', hive_partitioning=false)"
     described = con.sql(f"describe select * from {src}").fetchall()

@@ -1,8 +1,8 @@
 """Build block-faces (one curb side of one block) from NYC's LION street map.
 
 Usage (from pipeline/):
-    .venv/Scripts/python -m nycparking.blockfaces                 # pilot precincts
-    .venv/Scripts/python -m nycparking.blockfaces --precincts     # citywide
+    .venv/Scripts/python -m nycparking.blockfaces                    # citywide
+    .venv/Scripts/python -m nycparking.blockfaces --precincts 20 24  # a small test area
 
 Downloads (once) LION and the NYPD precinct boundaries into data/raw/, then writes
 data/processed/blockfaces/blockfaces.parquet (columns: schema.BLOCKFACE_COLUMNS) and a GeoJSON
@@ -767,7 +767,7 @@ def _wkt(pts: list[Point]) -> str:
 
 
 def build(
-    precincts: tuple[int, ...] | None = config.PILOT_PRECINCTS,
+    precincts: tuple[int, ...] | None = None,
     release: str = LION_RELEASE,
     out_dir: Path = OUT_DIR,
 ) -> Path:
@@ -893,9 +893,8 @@ def main(argv: list[str] | None = None) -> None:
         "--precincts",
         nargs="*",
         type=int,
-        default=list(config.PILOT_PRECINCTS),
-        help="NYPD precincts to keep (default: pilot area). Pass --precincts with no "
-        "values for citywide.",
+        default=[],
+        help="NYPD precincts to keep, for a quick test (default: citywide)",
     )
     parser.add_argument("--release", default=LION_RELEASE, help="LION release, e.g. 26d")
     args = parser.parse_args(argv)

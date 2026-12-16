@@ -100,6 +100,7 @@ def test_snapping_prefers_the_stops_own_street():
                st_transform(st_geomfromtext('LINESTRING (-73.9800 40.7801, -73.9790 40.7801)'),
                             'EPSG:4326', 'EPSG:2263', always_xy := true)
     """)
+    curb.rules.index_blockfaces(con)
     stops = """(select '1' as stop_id, 'BROADWAY/W 86 ST' as stop_name,
                        '40.78012' as latitude, '-73.97995' as longitude)"""
     assert [r[0] for r in curb.load_bus_stops(con, stops)] == ["broadway"]

@@ -217,6 +217,43 @@ def prepare_tickets(con: duckdb.DuckDBPyConnection, source: str) -> None:
     )
 
 
+def _near_ctes(pairs: str) -> str:
+    """CTEs ending in `near`: block-faces within NEARBY_FT of a cross street.
+
+    pairs: a query giving boro, street_code1 (the ticket's street) and code (the cross
+    street). near has those plus blockface_id, opposite_id, heading, d_line (distance to
+    the cross street, degrees), d (its nearer end's distance), near_end and far_end.
+    """
+    return f"""
+        pairs as ({pairs}),
+        cross_geom as (
+            select boro, street_code, st_union_agg(geometry) as geom from bf
+            where (boro, street_code) in (select (boro, code) from pairs)
+            group by all
+        ),
+        lines as (
+            select p.boro, p.street_code1, p.code, b.blockface_id, b.opposite_id, b.heading,
+                b.geometry, c.geom, st_distance(b.geometry, c.geom) as d_line
+            from pairs p
+            join bf b on b.boro = p.boro and b.street_code = p.street_code1
+            join cross_geom c on c.boro = p.boro and c.street_code = p.code
+        ),
+        dists as (
+            select * exclude (geometry, geom),
+                st_startpoint(geometry) as s, st_endpoint(geometry) as e,
+                st_distance(st_startpoint(geometry), geom) as d_start,
+                st_distance(st_endpoint(geometry), geom) as d_end
+            from lines where d_line * {FT_PER_DEGREE_LAT} <= {NEARBY_FT}
+        ),
+        near as (
+            select boro, street_code1, code, blockface_id, opposite_id, heading, d_line,
+                least(d_start, d_end) as d,
+                case when d_start <= d_end then s else e end as near_end,
+                case when d_start <= d_end then e else s end as far_end
+            from dists
+        )"""
+
+
 def match(con: duckdb.DuckDBPyConnection) -> None:
     """Table `m`: one row per ticket in `t`, with blockface_id and match_method."""
     # 1. House number in a block-face's range, same odd/even side.
@@ -289,17 +326,23 @@ def match(con: duckdb.DuckDBPyConnection) -> None:
         """
     )
     # 3. Intersection tickets: side letter + direction from a named cross street.
+    # Cross street names are cut to 10 characters: match by prefix. Done once per distinct
+    # name, not per ticket: citywide there are over a million of these tickets a year.
+    con.sql(
+        """
+        create or replace table cross_codes as
+        with keys as (
+            select distinct boro, i_cross from t where fo = 'I' and length(i_cross) >= 3
+        )
+        select distinct k.boro, k.i_cross, s.street_code as cross_code
+        from keys k join street_names s
+            on s.boro = k.boro and starts_with(s.key, k.i_cross)
+        """
+    )
     con.sql(
         """
         create or replace table m_inter as
-        with cross_codes as (
-            -- Cross street names are cut to 10 characters: match by prefix.
-            select distinct t.summons_number, s.street_code as cross_code
-            from t join street_names s
-                on s.boro = t.boro and starts_with(s.key, t.i_cross)
-            where t.fo = 'I' and length(t.i_cross) >= 3
-        ),
-        ends as (
+        with ends as (
             -- Each block-face end, and the way you head walking away from that end
             -- along the block.
             select blockface_id, boro, street_code, heading,
@@ -315,7 +358,7 @@ def match(con: duckdb.DuckDBPyConnection) -> None:
         -- ticket's side, and the block runs within 90 degrees of its direction.
         select t.summons_number, e.blockface_id
         from t
-        join cross_codes c using (summons_number)
+        join cross_codes c on c.boro = t.boro and c.i_cross = t.i_cross
         join ends e
             on e.boro = t.boro and e.street_code = t.street_code1
             and e.code = c.cross_code
@@ -330,48 +373,46 @@ def match(con: duckdb.DuckDBPyConnection) -> None:
         """
     )
     # 4. Intersection tickets the ends didn't place: nearest block-face on the map.
+    # Worked out once per distinct place (street, cross street, side, direction).
     away = _bearing_sql("near_end", "far_end")
     con.sql(
         f"""
-        create or replace table m_near as
-        with todo as (
-            select t.summons_number, t.boro, t.street_code1, t.i_side, t.i_dir,
-                s.street_code as code
-            from t join street_names s
-                on s.boro = t.boro and starts_with(s.key, t.i_cross)
-            where t.fo = 'I' and length(t.i_cross) >= 3
-                and t.summons_number not in (select summons_number from m_inter)
+        create or replace table near_todo as
+        select summons_number, boro, street_code1, i_side, i_dir, i_cross
+        from t
+        where fo = 'I' and length(i_cross) >= 3
+            and summons_number not in (select summons_number from m_inter);
+
+        create or replace table near_place as
+        with places as (
+            select distinct p.boro, p.street_code1, p.i_side, p.i_dir, p.i_cross,
+                c.cross_code as code
+            from (select distinct * exclude (summons_number) from near_todo) p
+            join cross_codes c on c.boro = p.boro and c.i_cross = p.i_cross
         ),
-        cross_geom as (
-            select boro, street_code, st_union_agg(geometry) as geom from bf group by all
-        ),
-        cand as (
-            select todo.summons_number, todo.i_dir, b.blockface_id,
-                st_distance(b.geometry, c.geom) as d_line,
-                st_distance(st_startpoint(b.geometry), c.geom) as d_start,
-                st_distance(st_endpoint(b.geometry), c.geom) as d_end,
-                st_startpoint(b.geometry) as s, st_endpoint(b.geometry) as e
-            from todo
-            join bf b on b.boro = todo.boro and b.street_code = todo.street_code1
-                and angle_diff(b.heading + 90, letter_deg(todo.i_side)) < 90
-            join cross_geom c on c.boro = todo.boro and c.street_code = todo.code
-        ),
+        {_near_ctes("select distinct boro, street_code1, code from places")},
         ends as (
-            select summons_number, i_dir, blockface_id, d_line, least(d_start, d_end) as d,
-                case when d_start <= d_end then s else e end as near_end,
-                case when d_start <= d_end then e else s end as far_end
-            from cand
+            select p.boro, p.street_code1, p.i_side, p.i_dir, p.i_cross, n.*
+                exclude (boro, street_code1, code)
+            from places p join near n
+                on n.boro = p.boro and n.street_code1 = p.street_code1 and n.code = p.code
+                and angle_diff(n.heading + 90, letter_deg(p.i_side)) < 90
         )
-        select summons_number, blockface_id
+        select boro, street_code1, i_side, i_dir, i_cross, blockface_id
         from ends
-        where d_line * {FT_PER_DEGREE_LAT} <= {NEARBY_FT}
-            -- Ends at the cross street: must run the ticket's way from it.
-            -- Passes it mid-block: the ticket is on it either way.
-            and (d * {FT_PER_DEGREE_LAT} > {NEARBY_FT}
-                 or angle_diff({away}, letter_deg(i_dir)) < 90)
+        -- Ends at the cross street: must run the ticket's way from it.
+        -- Passes it mid-block: the ticket is on it either way.
+        where d * {FT_PER_DEGREE_LAT} > {NEARBY_FT}
+            or angle_diff({away}, letter_deg(i_dir)) < 90
         qualify row_number() over (
-            partition by summons_number order by d_line, d, blockface_id
-        ) = 1
+            partition by boro, street_code1, i_side, i_dir, i_cross
+            order by d_line, d, blockface_id
+        ) = 1;
+
+        create or replace table m_near as
+        select t.summons_number, p.blockface_id
+        from near_todo t join near_place p
+            using (boro, street_code1, i_side, i_dir, i_cross)
         """
     )
     con.sql(
@@ -445,13 +486,19 @@ def block_only(con: duckdb.DuckDBPyConnection) -> None:
                        '^([WE][0-9]+)(S|ST|STR|STRE|STREE|STREET)?$', 1), ''),
                    raw_key) as cross_key
             from parsed
+        ),
+        codes as (
+            -- Once per distinct name, not per ticket.
+            select distinct k.boro, k.cross_key, s.street_code as code
+            from (select distinct boro, cross_key from keyed where length(raw_key) >= 3) k
+            join street_names s
+                on s.boro = k.boro
+                and (starts_with(s.key, k.cross_key)
+                     or (length(s.key) >= 6 and starts_with(k.cross_key, s.key)))
         )
-        select distinct k.summons_number, k.boro, k.street_code1, k.dir, s.street_code as code
-        from keyed k join street_names s
-            on s.boro = k.boro
-            and (starts_with(s.key, k.cross_key)
-                 or (length(s.key) >= 6 and starts_with(k.cross_key, s.key)))
-        where length(k.raw_key) >= 3 and s.street_code <> k.street_code1;
+        select distinct k.summons_number, k.boro, k.street_code1, k.dir, c.code
+        from keyed k join codes c on c.boro = k.boro and c.cross_key = k.cross_key
+        where length(k.raw_key) >= 3 and c.code <> k.street_code1;
 
         -- Block ends at the cross street, running the ticket's way from it.
         create or replace table blk_ends as
@@ -479,32 +526,16 @@ def block_only(con: duckdb.DuckDBPyConnection) -> None:
             select * from blk_text
             where summons_number not in (select summons_number from blk_ends)
         ),
-        cross_geom as (
-            select boro, street_code, st_union_agg(geometry) as geom from bf group by all
-        ),
-        cand as (
-            select todo.summons_number, todo.dir, b.blockface_id, b.opposite_id,
-                st_distance(b.geometry, c.geom) as d_line,
-                st_distance(st_startpoint(b.geometry), c.geom) as d_start,
-                st_distance(st_endpoint(b.geometry), c.geom) as d_end,
-                st_startpoint(b.geometry) as s, st_endpoint(b.geometry) as e
-            from todo
-            join bf b on b.boro = todo.boro and b.street_code = todo.street_code1
-            join cross_geom c on c.boro = todo.boro and c.street_code = todo.code
-        ),
+        {_near_ctes("select distinct boro, street_code1, code from todo")},
         ends as (
-            select summons_number, dir, blockface_id, opposite_id, d_line,
-                least(d_start, d_end) as d,
-                case when d_start <= d_end then s else e end as near_end,
-                case when d_start <= d_end then e else s end as far_end
-            from cand
+            select todo.summons_number, todo.dir, n.*
+            from todo join near n using (boro, street_code1, code)
         ),
         best as (
             select summons_number, blockface_id, opposite_id
             from ends
-            where d_line * {FT_PER_DEGREE_LAT} <= {NEARBY_FT}
-                and (d * {FT_PER_DEGREE_LAT} > {NEARBY_FT}
-                     or angle_diff({away}, letter_deg(dir)) < 90)
+            where d * {FT_PER_DEGREE_LAT} > {NEARBY_FT}
+                or angle_diff({away}, letter_deg(dir)) < 90
             qualify row_number() over (
                 partition by summons_number order by d_line, d, blockface_id
             ) = 1

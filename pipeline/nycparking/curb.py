@@ -167,7 +167,8 @@ def _snap(con: duckdb.DuckDBPyConnection, query: str) -> list[tuple]:
             select st_buffer(st_envelope_agg(g), {MAX_POINT_FT}) as a from bf
         ), near as (
             select p.k, b.blockface_id
-            from p join bf b on st_dwithin(b.g, p.pt, {MAX_POINT_FT})
+            from p join bf_cells b on {rules.in_cell("p.pt")}
+                and st_dwithin(b.g, p.pt, {MAX_POINT_FT})
             qualify row_number() over (
                 partition by p.k
                 order by (b.street = p.name) desc, st_distance(b.g, p.pt), b.blockface_id
