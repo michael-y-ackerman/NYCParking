@@ -31,11 +31,20 @@ async function searchW79(page: Page): Promise<void> {
   await expect(title(page)).not.toBeEmpty();
 }
 
+/** The curb the panel shows, named as in the list: "W 79th St, south side" (W45). */
+async function openCurb(page: Page): Promise<string> {
+  const street = await title(page).textContent();
+  const side = await panel(page)
+    .locator('.spot-side[aria-pressed="true"] span:nth-child(2)')
+    .textContent();
+  return `${street}, ${side?.toLowerCase()}`;
+}
+
 test("lists safer spots within a walk, numbered on the map", async ({
   page,
 }) => {
   await searchW79(page);
-  const yourSpot = (await title(page).textContent()) ?? "";
+  const yourSpot = await openCurb(page);
 
   // Pick a walking time (on phones the button may sit below the fold of the sheet).
   const fiveMin = nearby(page).getByRole("button", { name: "5 min" });
@@ -62,7 +71,7 @@ test("lists safer spots within a walk, numbered on the map", async ({
   const first = items.first().getByRole("button");
   const name = (await first.locator(".nearby-name").textContent()) ?? "";
   await first.click();
-  await expect(title(page)).toHaveText(name);
+  await expect.poll(() => openCurb(page)).toBe(name);
   await expect(first).toHaveAttribute("aria-current", "true");
   await expect(page.locator(".nearby-pin.is-selected")).toHaveText("1");
 
@@ -70,7 +79,7 @@ test("lists safer spots within a walk, numbered on the map", async ({
   await nearby(page)
     .getByRole("button", { name: /back to your spot/i })
     .click();
-  await expect(title(page)).toHaveText(yourSpot);
+  await expect.poll(() => openCurb(page)).toBe(yourSpot);
   await expect(page.locator(".nearby-pin")).toHaveCount(count);
 
   // Closing the panel clears the pins.
@@ -91,5 +100,5 @@ test("a pin on the map opens its spot", async ({ page }) => {
       .textContent()) ?? "";
   // On phones the bottom sheet may cover a pin; this checks it can be tapped.
   await pin.click();
-  await expect(title(page)).toHaveText(name);
+  await expect.poll(() => openCurb(page)).toBe(name);
 });

@@ -7,7 +7,7 @@ import {
   type Confidence,
 } from "../../risk";
 
-const SIDES: Record<BlockFaceProps["side"], string> = {
+export const SIDES: Record<BlockFaceProps["side"], string> = {
   N: "north side",
   S: "south side",
   E: "east side",

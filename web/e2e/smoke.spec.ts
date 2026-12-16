@@ -123,6 +123,29 @@ test("tapping a block-face opens the panel with a percentage", async ({
   await expect(panel(page)).toBeHidden();
 });
 
+// A tap picks the whole block; the panel offers both sides (W45).
+test("a tapped street shows both sides and switches between them", async ({
+  page,
+}) => {
+  await tapBlockFace(page);
+  const heading = panel(page).getByRole("heading", { level: 2 });
+  await expect(heading).toHaveText("W 79th St");
+  const north = panel(page).getByRole("button", { name: /^North side .*%$/ });
+  const south = panel(page).getByRole("button", { name: /^South side .*%$/ });
+  await expect(south).toHaveAttribute("aria-pressed", "true");
+
+  await north.click();
+  await expect(north).toHaveAttribute("aria-pressed", "true");
+  await expect(south).toHaveAttribute("aria-pressed", "false");
+  await expect(heading).toHaveText("W 79th St");
+  await expect(panel(page).locator(".spot-context")).toContainText(
+    "on the north side",
+  );
+  // The big number is the chosen side's.
+  const percent = await panel(page).locator(".spot-percent").textContent();
+  await expect(north).toContainText(percent ?? "");
+});
+
 test("choosing Later, then tapping, shows the later start", async ({
   page,
 }) => {
