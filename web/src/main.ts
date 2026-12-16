@@ -18,8 +18,8 @@ import { DEFAULT_STAY_HOURS } from "./ui/time/selection";
 import { BASEMAP_URL, BLOCKSTATS_URL, RISK_TILES_URL } from "./tiles";
 import { readView, writeView } from "./url";
 
-// Upper West Side, our pilot area.
-const UWS_CENTER: [number, number] = [-73.9754, 40.787];
+// Where the map opens: the Upper West Side, close enough in for the curbs to show.
+const START_CENTER: [number, number] = [-73.9754, 40.787];
 
 // A link or bookmark may name a spot, time and stay (W29; see url.ts).
 const linked = readView(window.location.search);
@@ -56,7 +56,7 @@ addProtocol("pmtiles", protocol.tile);
 
 const map = new MapLibreMap({
   container: "map",
-  center: linked.spot ? [linked.spot.lng, linked.spot.lat] : UWS_CENTER,
+  center: linked.spot ? [linked.spot.lng, linked.spot.lat] : START_CENTER,
   zoom: linked.spot ? SPOT_ZOOM : 14.5,
   minZoom: 11,
   maxBounds: NYC_BOUNDS,

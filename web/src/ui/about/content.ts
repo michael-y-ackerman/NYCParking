@@ -25,7 +25,7 @@ export const DISCLAIMER_HEADING = "These are estimates";
 
 // Drawn from "Known pitfalls" in PROJECT.md. Makes no claims about how accurate the model is.
 export const DISCLAIMER: string[] = [
-  "Curbcast estimates your chance of getting a parking ticket at a spot and time, based on tickets New York City issued in past years. For now it covers the Upper West Side.",
+  "Curbcast estimates your chance of getting a parking ticket at a spot and time, based on tickets New York City issued in past years. It covers all five boroughs.",
   "It only sees tickets that were written, not every car that was parked illegally. A block with few tickets isn't necessarily safe: it may be quiet, its rules may have changed, or the data may have gaps.",
   "Enforcement changes over time, and some spots have very little data. The confidence level tells you how much each estimate has to go on.",
   "A low risk doesn't mean parking is allowed. Always follow the posted signs.",

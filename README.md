@@ -2,7 +2,7 @@
 
 A web map showing how likely you are to get a parking ticket at a given spot and time in New York City. Pick a spot, choose a time, and see your risk as a percentage with a confidence level.
 
-**Status:** early development. The pilot covers the Upper West Side.
+**Status:** early development. Covers all five boroughs.
 
 > Results are estimates based on past ticketing patterns, not guarantees. Always check posted signs.
 

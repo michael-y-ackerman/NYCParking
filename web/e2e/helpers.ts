@@ -2,7 +2,7 @@
 
 import { expect, type Page } from "@playwright/test";
 
-/** The view main.ts opens on (keep in sync with UWS_CENTER and the starting zoom there). */
+/** The view main.ts opens on (keep in sync with START_CENTER and the starting zoom there). */
 export const START_VIEW = { lng: -73.9754, lat: 40.787, zoom: 14.5 };
 
 /**

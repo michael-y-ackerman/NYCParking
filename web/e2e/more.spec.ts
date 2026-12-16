@@ -1,4 +1,4 @@
-// More browser smoke tests (task W17): "No data here yet" (W8), "use my location", and the
+// More browser smoke tests (task W17): "No data here" (W8), "use my location", and the
 // production build. Same setup as smoke.spec.ts: NYC GeoSearch is mocked, the clock is
 // fixed, and any console error fails the test. Assertions are on stable wording (from
 // src/ui/panel/nodata.ts), never on risk numbers, so real tiles and the sample both work.
@@ -86,27 +86,18 @@ test.describe("with the dev server", () => {
     expect(errors, "console errors").toEqual([]);
   });
 
-  test("a search outside the Upper West Side says so and can go back", async ({
-    page,
-  }) => {
+  test("a search outside the covered area says so", async ({ page }) => {
     await openApp(page);
     await searchAndPick(page, "1 Prospect Park West");
 
     await expect(page.locator(".maplibregl-marker")).toBeVisible();
     await expect(panel(page).getByRole("heading", { level: 2 })).toHaveText(
-      "No data here yet",
+      "No data here",
     );
-    await expect(panel(page)).toContainText("Upper West Side");
+    await expect(panel(page)).toContainText("five boroughs");
     await expect(panel(page).locator(".spot-percent")).toHaveCount(0);
     // The map flew to Brooklyn, so the pin is on screen.
     await expect.poll(() => pinOnScreen(page)).toBe(true);
-
-    await panel(page)
-      .getByRole("button", { name: "Show the Upper West Side" })
-      .click();
-    await expect(panel(page)).toBeHidden();
-    // Back over the Upper West Side, about 12 km north: the Brooklyn pin is off screen.
-    await expect.poll(() => pinOnScreen(page)).toBe(false);
   });
 
   test("a search in Central Park, beside the covered area, is outside it", async ({
@@ -116,7 +107,7 @@ test.describe("with the dev server", () => {
     await searchAndPick(page, "Great Lawn");
 
     await expect(panel(page).getByRole("heading", { level: 2 })).toHaveText(
-      "No data here yet",
+      "No data here",
     );
   });
 
@@ -130,10 +121,6 @@ test.describe("with the dev server", () => {
       "No street with data right here",
     );
     await expect(panel(page)).toContainText("Tap a colored street line");
-    // No "go back" button: we're already in the covered area.
-    await expect(
-      panel(page).getByRole("button", { name: /^Show/ }),
-    ).toHaveCount(0);
     await expect(panel(page).locator(".spot-percent")).toHaveCount(0);
   });
 

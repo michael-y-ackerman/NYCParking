@@ -27,7 +27,6 @@ import { RISK_LAYER_ID } from "../../layers/riskLayer";
 import { longStayNote } from "../legend/scale";
 import {
   hourOfWeek,
-  RISK_MIN_ZOOM,
   stayRisk,
   type BlockFaceProps,
 } from "../../risk";
@@ -465,24 +464,6 @@ export class SpotPanel {
       el("h2", "spot-title", message.title),
       el("p", "spot-nodata", message.text),
     ];
-    if (message.action && coverage) {
-      const button = el("button", "spot-action", message.action);
-      button.type = "button";
-      button.addEventListener("click", () => {
-        this.close();
-        // The whole area may fit only below the zoom where curbs are drawn (C3): then
-        // show its middle at that zoom instead.
-        const camera = this.map.cameraForBounds(coverage.bounds, {
-          padding: 40,
-        });
-        this.map.easeTo({
-          ...camera,
-          zoom: Math.max(camera?.zoom ?? 0, RISK_MIN_ZOOM + 0.5),
-          essential: true,
-        });
-      });
-      nodes.push(button);
-    }
     this.body.replaceChildren(...nodes);
     this.more.hidden = true;
     this.note.hidden = true;

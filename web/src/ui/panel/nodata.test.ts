@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { noDataKind, noDataMessage } from "./nodata";
 import type { Coverage } from "../../layers/coverage";
 
+// A small area is enough to test with.
 const UWS: Coverage = {
   bounds: [
     [-73.995, 40.768],
@@ -28,16 +29,14 @@ describe("noDataKind", () => {
 });
 
 describe("noDataMessage", () => {
-  it("says 'No data here yet' and offers a way back outside the area", () => {
+  it("says what we cover when outside the area", () => {
     const m = noDataMessage("outside");
-    expect(m.title).toBe("No data here yet");
-    expect(m.text).toContain("Upper West Side");
-    expect(m.action).toBe("Show the Upper West Side");
+    expect(m.title).toBe("No data here");
+    expect(m.text).toContain("five boroughs");
   });
 
-  it("points to nearby streets inside the area, with no button", () => {
+  it("points to nearby streets inside the area", () => {
     const m = noDataMessage("nearby");
     expect(m.text).toContain("Tap a colored street line");
-    expect(m.action).toBeUndefined();
   });
 });
