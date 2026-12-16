@@ -12,6 +12,7 @@ name: Build map files (citywide)
 # hand. On another branch only if the newest commit's message says so:
 #   [build-tiles]    build into staging/ without touching the live files
 #   [publish-tiles]  publish what is in staging/ now, without building again
+# (The push must also change a file listed under `paths` below, or nothing runs.)
 # To look at staged files: set VITE_RISK_TILES_URL etc. to <bucket>/staging/risk-v1.pmtiles.
 # To undo a publish: copy previous/<name> back over <name> in the bucket.
 
