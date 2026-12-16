@@ -1,7 +1,8 @@
 // "My car" (W29). "I parked here" in the spot panel saves the curb and the time in the
 // browser. A small card (bottom-left) then shows the car's street, how long it's been
 // parked, the chance of a ticket so far and when the risk next rises, with buttons to go
-// back to the car, add a reminder to the calendar, or say you've moved it.
+// back to the car, add a reminder to the calendar, or say you've moved it. A car icon
+// marks the spot on the map (marker.ts).
 // The panel also gets a "Share" button for a link to the spot.
 // Nothing here talks to a server.
 
@@ -32,6 +33,7 @@ import {
   nextRiskyHour,
   riskBetween,
 } from "./timing";
+import { CarMarker } from "./marker";
 import "./mycar.css";
 
 /** How often the card recounts the time parked and the risk so far. */
@@ -55,6 +57,7 @@ export class MyCar implements IControl {
   private readonly clock: () => Date;
   private readonly shareUrl: () => string;
   private car: ParkedCar | null;
+  private readonly marker: CarMarker;
   private timer?: ReturnType<typeof setInterval>;
   private readonly root: HTMLElement;
 
@@ -66,6 +69,7 @@ export class MyCar implements IControl {
     this.clock = options.clock ?? (() => new Date());
     this.shareUrl = options.shareUrl;
     this.car = loadCar(this.storage);
+    this.marker = new CarMarker(map, () => this.showCar());
 
     this.root = el("section", "maplibregl-ctrl mycar-card");
     this.root.setAttribute("aria-label", "Your parked car");
@@ -171,6 +175,7 @@ export class MyCar implements IControl {
   private render(): void {
     const car = this.car;
     this.root.hidden = car === null;
+    this.marker.show(car);
     if (!car) {
       this.root.replaceChildren();
       return;

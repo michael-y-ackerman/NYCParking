@@ -120,3 +120,35 @@
   font-size: var(--text-sm);
   color: var(--good);
 }
+
+/* The car icon on the map (W43): a dark badge whose tip is at the parked spot. */
+.mycar-pin {
+  display: grid;
+  place-items: center;
+  /* Above the search pin and the numbered "safer spot" pins. */
+  z-index: 2;
+  width: 40px;
+  height: 46px;
+  padding: 0 0 6px;
+  border: 0;
+  background: transparent;
+  color: var(--on-ink);
+  cursor: pointer;
+}
+
+.mycar-pin::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--accent);
+  clip-path: path(
+    "M20 46 L13 39.5 H10 A10 10 0 0 1 0 29.5 V10 A10 10 0 0 1 10 0 H30 A10 10 0 0 1 40 10 V29.5 A10 10 0 0 1 30 39.5 H27 Z"
+  );
+}
+
+.mycar-pin:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 10px;
+}

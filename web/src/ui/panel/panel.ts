@@ -1,6 +1,9 @@
-// Spot panel: tap a block-face (or pick a place in search) to see the chance of a ticket
+// Spot panel: tap a street (or pick a place in search) to see the chance of a ticket
 // for your stay, how sure we are, and when to park or move.
 // A bottom sheet on phones (peek / half / full, W31), a card on the right on wider screens.
+//
+// A tap picks the whole block: both sides' chances show as two buttons, and the rest of the
+// panel is about the side nearest the tap until the other is chosen (W45, sides.ts).
 //
 // Order (W31): the answer first (percent, word, when to move, cost), then what you can do
 // (park, share, best times, a safer spot nearby). The detail (hour-by-hour chart, the week
@@ -39,6 +42,7 @@ import {
   formatPercent,
   riskColor,
   riskWord,
+  SIDES,
   toConfidence,
 } from "./format";
 import { setHighlight } from "./highlight";
@@ -52,12 +56,17 @@ import {
 import { closestPoint, metersPerPixel } from "./nearest";
 import { noDataKind, noDataMessage } from "./nodata";
 import { panToReveal } from "./reveal";
+import { findOppositeCurb, inSideOrder } from "./sides";
 import { nearestPreferringStreet } from "./street";
 import { bestTimesSection, moveByLine, weekSection } from "./week";
 import "./panel.css";
 
-/** How far from a tap (in screen pixels) a block-face still counts as tapped. */
-const TAP_RADIUS_PX = 16;
+/**
+ * How far from a tap a block-face still counts as tapped: the larger of a finger's width on
+ * screen and, zoomed in, a distance on the ground that covers the middle of a wide avenue.
+ */
+const TAP_RADIUS_PX = 24;
+const TAP_RADIUS_M = 18;
 /** How far from a searched address or your location (in meters) to look for a curb. */
 const PICK_RADIUS_M = 60;
 /**
@@ -133,6 +142,8 @@ export class SpotPanel {
   private readonly clearListeners: (() => void)[] = [];
   private stay: StayTime;
   private selected: Spot | null = null;
+  /** The curb across the street from `selected`, if the map has it. */
+  private opposite: Spot | null = null;
   private readonly listeners = new Set<SpotListener>();
   private actions: SpotActions | null = null;
   /** Bumped on every pick, so a slow pick never overrides a newer one. */
@@ -210,11 +221,14 @@ export class SpotPanel {
     });
 
     map.on("click", (e) => {
+      const scale = metersPerPixel(e.lngLat.lat, map.getZoom());
+      const radiusPx = Math.max(TAP_RADIUS_PX, TAP_RADIUS_M / scale);
       const feature = this.featureNear(
         e.lngLat.lng,
         e.lngLat.lat,
         e.point,
-        TAP_RADIUS_PX,
+        radiusPx,
+        radiusPx * scale,
       );
       if (feature) this.open(feature.props, feature, e.lngLat);
       else this.close();
@@ -312,7 +326,12 @@ export class SpotPanel {
   ): void {
     this.pickToken++;
     this.selected = { props, lng: at.lng, lat: at.lat };
-    setHighlight(this.map, String(props.id));
+    this.opposite = this.findOpposite(this.selected);
+    setHighlight(
+      this.map,
+      String(props.id),
+      this.opposite && String(this.opposite.props.id),
+    );
     // A freshly opened sheet starts at half height; an open one keeps the size it has.
     if (this.root.hidden) this.applySheet("half");
     this.render();
@@ -357,6 +376,7 @@ export class SpotPanel {
     this.pickToken++;
     const wasOpen = this.selected !== null;
     this.selected = null;
+    this.opposite = null;
     this.root.hidden = true;
     setHighlight(this.map, null);
     this.clear();
@@ -433,6 +453,7 @@ export class SpotPanel {
   ): Promise<void> {
     const wasOpen = this.selected !== null;
     this.selected = null;
+    this.opposite = null;
     if (wasOpen) this.notify();
     setHighlight(this.map, null);
     this.clear();
@@ -510,6 +531,57 @@ export class SpotPanel {
     };
   }
 
+  /** The curb across the street, from the map tiles already loaded. */
+  private findOpposite({ props, lng, lat }: Spot): Spot | null {
+    const layer = this.map.getLayer(RISK_LAYER_ID);
+    if (!layer) return null;
+    const features = this.map.querySourceFeatures(layer.source, {
+      sourceLayer: layer.sourceLayer,
+      filter: ["==", ["get", "street"], props.street],
+    });
+    const feature = findOppositeCurb(features, props, lng, lat);
+    if (!feature) return null;
+    const [oLng, oLat] = closestPoint(feature, lng, lat) ?? [lng, lat];
+    return {
+      props: feature.properties as BlockFaceProps,
+      lng: oLng,
+      lat: oLat,
+    };
+  }
+
+  /** Both sides of the block with their chances; the pressed one is what the panel shows. */
+  private sideButtons(
+    spot: Spot,
+    opposite: Spot,
+    startHour: number,
+    hours: number,
+  ): HTMLElement {
+    const group = el("div", "spot-sides");
+    group.setAttribute("role", "group");
+    group.setAttribute("aria-label", "Side of the street");
+    for (const curb of inSideOrder([spot, opposite])) {
+      const risk = stayRisk(curb.props, startHour, hours);
+      const side = SIDES[curb.props.side];
+      const button = el("button", "spot-side");
+      button.type = "button";
+      button.dataset.pick = `side-${curb.props.side}`;
+      button.setAttribute("aria-pressed", String(curb === spot));
+      const dot = el("span", "spot-side-dot");
+      dot.style.background = riskColor(risk);
+      button.append(
+        dot,
+        el("span", "", side.charAt(0).toUpperCase() + side.slice(1)),
+        el("span", "spot-side-risk", formatPercent(risk)),
+      );
+      button.addEventListener("click", () => {
+        // Same as tapping that curb on the map.
+        if (curb !== spot) this.open(curb.props, curb, curb);
+      });
+      group.append(button);
+    }
+    return group;
+  }
+
   private render(): void {
     const spot = this.selected;
     if (!spot) return;
@@ -521,7 +593,12 @@ export class SpotPanel {
     const { title, between } = describeBlockFace(props);
     const start = stayStart === "now" ? "now" : formatHourOfWeek(startHour);
 
-    const heading = el("h2", "spot-title", title);
+    // With both sides on offer the heading is the street; the buttons say which side.
+    const opposite = this.opposite;
+    const heading = el("h2", "spot-title", opposite ? props.street : title);
+    const sides = opposite
+      ? this.sideButtons(spot, opposite, startHour, durationHours)
+      : null;
     const sub = el("p", "spot-between", between);
     sub.hidden = between === "";
 
@@ -531,7 +608,7 @@ export class SpotPanel {
     const context = el(
       "p",
       "spot-context",
-      `chance of a ticket if you park here for ${formatDuration(durationHours)}, starting ${start}`,
+      `chance of a ticket if you park ${sides ? `on the ${SIDES[props.side]}` : "here"} for ${formatDuration(durationHours)}, starting ${start}`,
     );
     const answer = el("div", "spot-answer");
     const number = el("div", "spot-number");
@@ -596,6 +673,7 @@ export class SpotPanel {
     this.body.replaceChildren(
       heading,
       sub,
+      ...(sides ? [sides] : []),
       answer,
       ...(holidays.length ? [holidayNotice(holidays, clock)] : []),
       ...(longStay ? [longStay] : []),

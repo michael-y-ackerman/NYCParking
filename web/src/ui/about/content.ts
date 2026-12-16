@@ -3,7 +3,7 @@
 
 /** One line shown at the bottom of the map until the user dismisses it. */
 export const NOTICE_TEXT =
-  "Tap any curb to see your chance of a ticket there. It's an estimate from past tickets, not a guarantee: always follow the posted signs.";
+  "Tap any street to see your chance of a ticket on each side. It's an estimate from past tickets, not a guarantee: always follow the posted signs.";
 
 export interface Link {
   text: string;

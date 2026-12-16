@@ -36,6 +36,8 @@ test("park here, see the car card, reload, then clear it", async ({ page }) => {
   const title = await panel(page)
     .getByRole("heading", { level: 2 })
     .textContent();
+  const pin = page.getByRole("button", { name: /^Your parked car: W 79th St/ });
+  await expect(pin).toBeHidden();
 
   // The address now holds the spot, so it can be shared or bookmarked.
   await expect(page).toHaveURL(/[?&]spot=40\.78\d+%2C-73\.97\d+/);
@@ -45,6 +47,8 @@ test("park here, see the car card, reload, then clear it", async ({ page }) => {
   await expect(card(page)).toBeVisible();
   await expect(card(page)).toContainText(title ?? "");
   await expect(card(page)).toContainText("Parked just now, at 10 AM");
+  // The car icon on the map (W43).
+  await expect(pin).toBeVisible();
   await expect(card(page)).toContainText(/Chance of a ticket so far: <1%/);
   // A rise today or tomorrow may add that street cleaning is off (W20).
   await expect(card(page).locator(".mycar-ahead")).toHaveText(
@@ -66,10 +70,16 @@ test("park here, see the car card, reload, then clear it", async ({ page }) => {
     title ?? "",
   );
 
+  // The car icon does the same.
+  await panel(page).getByRole("button", { name: "Close" }).click();
+  await pin.click();
+  await expect(panel(page)).toContainText("Your car is parked here");
+
   // On phones the panel (a bottom sheet) covers the card, so close it first.
   await panel(page).getByRole("button", { name: "Close" }).click();
   await card(page).getByRole("button", { name: "I moved it" }).click();
   await expect(card(page)).toBeHidden();
+  await expect(pin).toBeHidden();
   await searchW79(page);
   await expect(
     panel(page).getByRole("button", { name: "I parked here" }),
